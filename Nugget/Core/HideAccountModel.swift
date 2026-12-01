@@ -46,12 +46,14 @@ final class HideAccountModel: ObservableObject {
             productType = type
         }
 
-        // Bring the core up so lockdown can answer.
+        // Bring the core up so AFC can answer.
         await startCoreIfNeeded()
 
-        // The serial comes from lockdown through the minimuxer core.
-        if let udid = try? await Minimuxer.shared().core.fetchUDID(), !udid.isEmpty {
-            serial = udid
+        // The serial comes from the device's activation record through AFC.
+        if let value = await SerialReader.read(log: { [weak self] line in
+            self?.append(line)
+        }) {
+            serial = value
         }
 
         if serial.isEmpty {
@@ -64,8 +66,10 @@ final class HideAccountModel: ObservableObject {
 
     /// Re-reads the serial after the user started a tunnel.
     func refreshSerial() async {
-        if let udid = try? await Minimuxer.shared().core.fetchUDID(), !udid.isEmpty {
-            serial = udid
+        if let value = await SerialReader.read(log: { [weak self] line in
+            self?.append(line)
+        }) {
+            serial = value
             append("Device serial: \(serial)")
             notice = nil
         } else {
@@ -109,7 +113,7 @@ final class HideAccountModel: ObservableObject {
         }
 
         do {
-            try await Minimuxer.shared().core.start(pairingFileContent: raw)
+            try await Minimuxer.shared().core.start(pairingFile: raw, mountPath: "")
             append("minimuxer core started.")
         } catch {
             append("minimuxer start failed: \(error.localizedDescription)")
