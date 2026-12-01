@@ -6,7 +6,7 @@
 import SwiftUI
 import UIKit
 
-/// The Hide Account screen.
+/// The Hide Account screen — the app's only page.
 ///
 /// Flow, in the order the user sees it:
 ///   1. read the device identity (model, product type, iOS version, serial)
