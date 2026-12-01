@@ -5,11 +5,11 @@
 
 import Foundation
 
-/// Serial-number licensing check against the iDevicePro panel.
+/// Serial-number licensing against the iDevicePro panel.
 ///
-/// The panel answers plain text: `AUTHORIZED` or `UNAUTHORIZED`.
-/// Every failure path is treated as "not authorized" so a network problem can
-/// never unlock the tool by accident.
+/// The panel answers plain text: `AUTHORIZED` or `UNAUTHORIZED`. Every failure
+/// path is treated as "not authorized", so a network problem can never unlock
+/// the tool by accident.
 enum SerialCheck {
 
     // MARK: - Endpoint
@@ -20,7 +20,7 @@ enum SerialCheck {
     /// Service key this build is licensed for.
     static let serviceKey = "hide_account"
 
-    /// Human-readable contact shown when the check fails.
+    /// Contact shown when the check fails.
     static let contact = "https://t.me/idevice_channel1"
 
     /// Website shown in the UI.
@@ -35,7 +35,7 @@ enum SerialCheck {
 
         var isAuthorized: Bool { self == .authorized }
 
-        /// Message shown to the user in the run log.
+        /// Message shown in the run log.
         var message: String {
             switch self {
             case .authorized:
@@ -53,20 +53,18 @@ enum SerialCheck {
     private static let cacheKey = "idevicepro.serial.authorized"
     private static let cacheDateKey = "idevicepro.serial.authorizedAt"
 
-    /// How long a successful check stays valid without asking the server again.
-    /// The panel is cheap to call, but a short cache keeps the app usable on a
-    /// flaky connection right after a successful check.
-    private static let cacheLifetime: TimeInterval = 6 * 60 * 60
+    /// How long a successful check stays valid without asking again. Short, so a
+    /// revoked device stops working quickly.
+    private static let cacheLifetime: TimeInterval = 30 * 60
 
     // MARK: - Public API
 
     /// Checks `serial` against the panel.
     ///
     /// - Parameters:
-    ///   - serial: the device serial number (or UDID) to validate.
-    ///   - seal: the bundle seal, so the panel can refuse a patched build.
+    ///   - serial: the device serial number to validate.
     ///   - useCache: when true, a recent successful result is reused.
-    static func check(serial: String, seal: String? = nil, useCache: Bool = true) async -> Result {
+    static func check(serial: String, useCache: Bool = true) async -> Result {
         let trimmed = serial.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return .unauthorized
@@ -77,7 +75,7 @@ enum SerialCheck {
         }
 
         do {
-            let result = try await request(serial: trimmed, seal: seal)
+            let result = try await request(serial: trimmed)
             if result.isAuthorized {
                 storeCache(for: trimmed)
             } else {
@@ -89,7 +87,7 @@ enum SerialCheck {
         }
     }
 
-    /// Clears the cached authorization (used by "Sign out" / reset flows).
+    /// Clears the cached authorization.
     static func clearCache() {
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: cacheKey)
@@ -98,16 +96,12 @@ enum SerialCheck {
 
     // MARK: - Request
 
-    private static func request(serial: String, seal: String?) async throws -> Result {
+    private static func request(serial: String) async throws -> Result {
         var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
-        var items = [
+        components.queryItems = [
             URLQueryItem(name: "serial", value: serial),
             URLQueryItem(name: "service", value: serviceKey),
         ]
-        if let seal, !seal.isEmpty {
-            items.append(URLQueryItem(name: "seal", value: seal))
-        }
-        components.queryItems = items
 
         guard let url = components.url else {
             return .networkError("bad endpoint")
