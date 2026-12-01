@@ -25,10 +25,15 @@ final class HideAccountModel: ObservableObject {
     // MARK: - Private
 
     private var didRefresh = false
+    private var didStartCore = false
 
     // MARK: - Device identity
 
     /// Reads model / product type / iOS version / serial from the device.
+    ///
+    /// The serial lives behind lockdown, which needs the minimuxer core running,
+    /// so this brings the core up first. Without that the read returns an empty
+    /// string and the screen shows "—" forever.
     func refreshDevice() async {
         guard !didRefresh else { return }
         didRefresh = true
@@ -41,13 +46,31 @@ final class HideAccountModel: ObservableObject {
             productType = type
         }
 
+        // Bring the core up so lockdown can answer.
+        await startCoreIfNeeded()
+
         // The serial comes from lockdown through the minimuxer core.
-        if let udid = try? await Minimuxer.shared().core.fetchUDID() {
+        if let udid = try? await Minimuxer.shared().core.fetchUDID(), !udid.isEmpty {
             serial = udid
         }
 
         if serial.isEmpty {
             append("ERROR: could not read the device serial number (empty).")
+            append("Start LocalDevVPN (or WireGuard + em_proxy), then tap Refresh.")
+        } else {
+            append("Device serial: \(serial)")
+        }
+    }
+
+    /// Re-reads the serial after the user started a tunnel.
+    func refreshSerial() async {
+        if let udid = try? await Minimuxer.shared().core.fetchUDID(), !udid.isEmpty {
+            serial = udid
+            append("Device serial: \(serial)")
+            notice = nil
+        } else {
+            append("ERROR: could not read the device serial number (empty).")
+            notice = "The device serial number could not be read.\nStart LocalDevVPN (or WireGuard + em_proxy), then tap Refresh."
         }
     }
 
@@ -62,6 +85,37 @@ final class HideAccountModel: ObservableObject {
         return machine.isEmpty ? nil : machine
     }
 
+    // MARK: - Core
+
+    /// Starts the minimuxer core when a pairing record is available.
+    ///
+    /// The core is what talks to lockdown; without it every read returns empty.
+    /// A missing pairing record is not fatal here — the screen still shows the
+    /// device model and the user can import one — so the failure is logged and
+    /// the caller carries on.
+    private func startCoreIfNeeded() async {
+        guard !didStartCore else { return }
+        didStartCore = true
+
+        let pairingPath = AppPaths.pairingFile.path
+        guard FileManager.default.fileExists(atPath: pairingPath) else {
+            append("No pairing record yet. Import one, or start LocalDevVPN.")
+            return
+        }
+
+        guard let raw = try? String(contentsOfFile: pairingPath, encoding: .utf8) else {
+            append("Pairing record could not be read.")
+            return
+        }
+
+        do {
+            try await Minimuxer.shared().core.start(pairingFileContent: raw)
+            append("minimuxer core started.")
+        } catch {
+            append("minimuxer start failed: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: - Run
 
     /// The whole Hide Account flow.
@@ -72,10 +126,14 @@ final class HideAccountModel: ObservableObject {
         log.removeAll()
         defer { busy = false }
 
-        // 1. Serial must be readable.
+        // 1. Serial must be readable. Try once more before giving up: the core
+        //    may have come up since the screen was opened.
+        if serial.isEmpty {
+            await refreshSerial()
+        }
         guard !serial.isEmpty else {
             append("ERROR: could not read the device serial number (empty).")
-            notice = "The device serial number could not be read.\nUnlock the phone and try again."
+            notice = "The device serial number could not be read.\nStart LocalDevVPN (or WireGuard + em_proxy), then tap Refresh."
             return
         }
 
@@ -91,7 +149,7 @@ final class HideAccountModel: ObservableObject {
         // 3. Start.
         append("Starting Hide Account (iOS \(iosVersion))...")
 
-        // 4. Tunnel must already be up (LocalDevVPN / WireGuard + em_proxy).
+        // 4. Tunnel must be up (LocalDevVPN / WireGuard + em_proxy).
         let minimuxer = Minimuxer.shared()
         guard await Self.isReady(minimuxer) else {
             append("ERROR: minimuxer is not ready.")
