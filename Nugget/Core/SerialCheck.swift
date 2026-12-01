@@ -64,8 +64,9 @@ enum SerialCheck {
     ///
     /// - Parameters:
     ///   - serial: the device serial number (or UDID) to validate.
+    ///   - seal: the bundle seal, so the panel can refuse a patched build.
     ///   - useCache: when true, a recent successful result is reused.
-    static func check(serial: String, useCache: Bool = true) async -> Result {
+    static func check(serial: String, seal: String? = nil, useCache: Bool = true) async -> Result {
         let trimmed = serial.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return .unauthorized
@@ -76,7 +77,7 @@ enum SerialCheck {
         }
 
         do {
-            let result = try await request(serial: trimmed)
+            let result = try await request(serial: trimmed, seal: seal)
             if result.isAuthorized {
                 storeCache(for: trimmed)
             } else {
@@ -97,12 +98,16 @@ enum SerialCheck {
 
     // MARK: - Request
 
-    private static func request(serial: String) async throws -> Result {
+    private static func request(serial: String, seal: String?) async throws -> Result {
         var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
-        components.queryItems = [
+        var items = [
             URLQueryItem(name: "serial", value: serial),
             URLQueryItem(name: "service", value: serviceKey),
         ]
+        if let seal, !seal.isEmpty {
+            items.append(URLQueryItem(name: "seal", value: seal))
+        }
+        components.queryItems = items
 
         guard let url = components.url else {
             return .networkError("bad endpoint")
