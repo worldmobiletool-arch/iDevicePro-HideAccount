@@ -30,17 +30,16 @@ jobs:
           git sparse-checkout set Vendor
           cd - >/dev/null
 
-          mkdir -p Vendor
-          for fw in IDevice.xcframework AirliftFFI.xcframework EMProxy.xcframework EMProxy-dynamic.xcframework libimobiledevice.xcframework; do
-            if [ -d "$TMP/Vendor/$fw" ]; then
-              mkdir -p "Vendor/$fw"
-              cp -R "$TMP/Vendor/$fw/." "Vendor/$fw/" 2>/dev/null || true
-              echo "fetched $fw"
-            fi
-          done
+          # Copy the whole Vendor tree: the Swift packages (MinimuxerGateway,
+          # MinimuxerCommon, MinimuxerSources, ZIPFoundation, AirliftFFI) and the
+          # binary targets all have to be present, not just the xcframeworks.
+          rm -rf Vendor
+          cp -R "$TMP/Vendor" Vendor
 
+          # Drop the slices a device build never links, to keep the tree small.
           rm -rf Vendor/*.xcframework/tvos-* Vendor/*.xcframework/macos-* Vendor/*.xcframework/*-simulator 2>/dev/null || true
           du -sh Vendor || true
+          ls Vendor
 
       - name: Check toolchain
         run: |
