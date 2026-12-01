@@ -5,6 +5,8 @@
 
 import Foundation
 import Minimuxer
+import DeviceGatewayAPI
+import IdeviceGateway
 
 /// Reads the device serial number the way the reference tool does.
 ///
