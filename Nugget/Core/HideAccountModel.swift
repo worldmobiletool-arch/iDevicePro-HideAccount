@@ -42,8 +42,8 @@ final class HideAccountModel: ObservableObject {
         }
 
         // The serial comes from lockdown through the minimuxer core.
-        if let udid = try? await Minimuxer.shared().core.fetchUDID(), let value = udid {
-            serial = value
+        if let udid = try? await Minimuxer.shared().core.fetchUDID() {
+            serial = udid
         }
 
         if serial.isEmpty {
@@ -79,8 +79,20 @@ final class HideAccountModel: ObservableObject {
             return
         }
 
-        // 2. Licensing against the iDevicePro panel.
+        // 2. Integrity + licensing against the iDevicePro panel.
         append("Checking serial number: \(serial) registration...")
+
+        let verdict = await IntegrityGuard.verify(serial: serial)
+        switch verdict {
+        case .tampered(let why):
+            IntegrityGuard.invalidate()
+            append("ERROR: integrity check failed (\(why)).")
+            notice = "This copy of the app has been modified and will not run.\nInstall the original build from @idevice_channel1."
+            return
+        case .ok, .unknown:
+            break
+        }
+
         let check = await SerialCheck.check(serial: serial)
         append(check.message)
         guard check.isAuthorized else {
