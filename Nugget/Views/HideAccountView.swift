@@ -87,6 +87,13 @@ struct HideAccountView: View {
             }
             Spacer()
             Button {
+                Task { await model.refreshSerial() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 18))
+            }
+            .disabled(model.busy)
+            Button {
                 UIPasteboard.general.string = model.serial
             } label: {
                 Image(systemName: "doc.on.doc")
