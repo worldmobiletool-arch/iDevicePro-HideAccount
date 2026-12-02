@@ -136,12 +136,36 @@ struct HideAccountView: View {
     // MARK: - Notice
 
     private func noticeCard(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            Text(text)
-                .font(.footnote)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text(text)
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            // The pairing code, when the device is waiting for one. Shown large
+            // and monospaced so it can be read across a desk.
+            if let pin = model.pin {
+                HStack {
+                    Text("PIN")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(pin)
+                        .font(.system(size: 28, weight: .bold, design: .monospaced))
+                        .tracking(4)
+                    Spacer()
+                    Button {
+                        UIPasteboard.general.string = pin
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 18))
+                    }
+                }
+                .padding(.top, 4)
+            }
         }
         .padding(14)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
