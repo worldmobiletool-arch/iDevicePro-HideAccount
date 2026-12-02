@@ -239,10 +239,25 @@ final class HideAccountModel: ObservableObject {
             return
         }
 
-        // 2. Start.
+        // 2. Licensing.  The serial has to be registered on the panel before
+        //    anything is written to the device: a run that starts and then
+        //    fails at the restore is a wasted restore attempt, and the operator
+        //    needs to know it is a registration problem, not a device problem.
+        //
+        //    Deliberately before "Starting…", so an unregistered device never
+        //    shows progress it cannot finish.
+        append("Checking serial number: \(serial) registration…")
+        let license = await SerialCheck.check(serial: serial)
+        append(license.message)
+        guard license.isAuthorized else {
+            notice = license.notice
+            return
+        }
+
+        // 3. Start.
         append("Starting…")
 
-        // 3. Apply the change.
+        // 4. Apply the change.
         append("Applying…")
         do {
             try await HideAccountApply.run(serial: serial) { [weak self] line in

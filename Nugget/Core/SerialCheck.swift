@@ -46,6 +46,27 @@ enum SerialCheck {
                 return "Could not reach the license server: \(detail)"
             }
         }
+
+        /// The panel notice, shown under the button when the run is refused.
+        ///
+        /// Separate from `message` because the two have different jobs: the log
+        /// line is one sentence, the notice is what the operator reads when the
+        /// run stops and has to say what to DO about it.  A network failure is
+        /// not a registration problem, so it must not send them to the site to
+        /// buy a registration they may already have.
+        var notice: String {
+            switch self {
+            case .authorized:
+                return ""
+            case .unauthorized:
+                return "This device is not registered.\n"
+                    + "Register the serial number on \(SerialCheck.website)\n"
+                    + "or contact \(SerialCheck.contact)"
+            case .networkError(let detail):
+                return "Could not reach the license server.\n"
+                    + "Check the internet connection and try again.\n(\(detail))"
+            }
+        }
     }
 
     // MARK: - Cache
