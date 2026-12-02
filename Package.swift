@@ -51,12 +51,6 @@ let package = Package(
                 "scripts",
                 ".github",
                 "Vendor",
-                // The second app in this repository.  Its sources are a target of
-                // their own (project.yml's iDeviceProFixFMI), and SwiftPM would
-                // otherwise treat the whole tree as a resource of this target -
-                // two `Info.plist` files and two `Logo@2x.png` under one target
-                // is a duplicate-resource error, not a warning.
-                "FixFMI",
                 // Build products are not sources or resources.  They have to be
                 // named: SwiftPM treats everything under the target path that is
                 // neither a source nor excluded as a resource, and a build tree
