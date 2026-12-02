@@ -99,10 +99,7 @@ enum Airlift {
     /// lockdown does not answer, so a slow-but-alive tunnel still gets through.
     private static func requireSupported() async throws {
         try await HotLoadService.requireAllowed()
-        var identity = await DeviceIdentity.read()
-        if identity.version.isEmpty {
-            identity = await MainActor.run { DeviceIdentityMonitor.shared.current }
-        }
+        let identity = await DeviceIdentity.read()
         guard isSupported(deviceVersion: identity.version, buildVersion: identity.buildVersion) else {
             throw iDeviceProError(unsupportedReason(deviceVersion: identity.version, buildVersion: identity.buildVersion))
         }
@@ -216,47 +213,6 @@ enum Airlift {
                 throw iDeviceProError(message ?? "No container for \(bundleID) (code \(rc)).")
             }
             return container
-        }
-    }
-
-    /// Respring, so an injected descriptor is live without a reboot.
-    ///
-    /// NeoSpring — a full-screen `WKWebView` running upstream's compositor
-    /// payload, attached to our own key window, which restarts the userspace
-    /// under us. See `NeoSpring` for why that is here instead of a command over
-    /// the tunnel.
-    ///
-    /// No pairing record and no tunnel: by the time this is called the writes
-    /// are already in the container, and the restart is entirely on this side.
-    /// That is also why it works on any supported device rather than only
-    /// through AirLift's connection.
-    static func respring() async throws {
-        let attached = await MainActor.run { NeoSpring.trigger() }
-        guard attached else {
-            throw iDeviceProError("There is no window to respring from. Leave the app in the "
-                + "foreground and run it again.")
-        }
-        // Give WebKit the moment it needs to load the payload. Returning
-        // earlier would let the run report a respring that had not started yet.
-        try? await Task.sleep(for: .milliseconds(800))
-    }
-
-    /// Reboot the device, over Diagnostics Relay.
-    ///
-    /// Not what a wallpaper change needs — `respring` is, and is much quicker.
-    /// Kept because a failed injection can leave the store in a state only a full
-    /// restart clears, and the user is the one who has to agree to that.
-    ///
-    /// This is Diagnostics Relay's `Restart`, and it reboots the *device*: the
-    /// name is a trap when reading the FFI next to the respring beside it.
-    static func reboot(pairingPath: String) async throws {
-        try await requireSupported()
-        try await offMainActor {
-            var outError: UnsafeMutablePointer<CChar>?
-            let rc = al_device_respring(pairingPath, logTrampoline, nil, &outError)
-            guard rc == 0 else {
-                throw iDeviceProError(take(outError) ?? "Reboot returned \(rc).")
-            }
         }
     }
 
