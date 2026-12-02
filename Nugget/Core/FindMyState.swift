@@ -4,6 +4,7 @@
 // ============================================================
 
 import Foundation
+import Minimuxer
 
 /// Clears the device's Find My state file so the restore daemon stops refusing.
 ///
@@ -89,12 +90,18 @@ enum FindMyState {
 
     /// Write `fmipActive = false` into the device's state file.
     ///
-    /// The file is written whole rather than patched: the escape copies every
-    /// regular file in a source directory into the target, so there is no
-    /// read-modify-write available to it.  A whole-file write is also what
-    /// `FixFMI` does - it reads the plist, sets the key, and writes the result
-    /// back - and the file carries no state this app needs to preserve beyond
-    /// that key.
+    /// The file is read first and only the one key is changed, which is what
+    /// `FixFMI` does: it reads the plist, sets `fmipActive`, and writes the
+    /// result back.  Preserving the other keys matters because the file is the
+    /// device's own state record - a dictionary carrying only `fmipActive` is a
+    /// valid plist, but it is not the record the daemon wrote, and a daemon that
+    /// finds its state file replaced rather than edited may simply rewrite it.
+    ///
+    /// The read is best-effort.  `Airlift` only writes, so the read goes through
+    /// the gateway's AFC, which is sandboxed and may refuse a system path; when
+    /// it does, the file is written from the minimal dictionary instead and the
+    /// log says so.  A write that cannot preserve the other keys is still better
+    /// than no write at all, and the operator sees which one happened.
     ///
     /// - Parameters:
     ///   - pairingPath: the stored pairing record the escape dials with.
@@ -109,12 +116,14 @@ enum FindMyState {
                                        buildVersion: identity.buildVersion)
         guard reason.isEmpty else { throw StateError.unsupported(reason) }
 
+        let fullPath = stateDirectory + "/" + stateFile
+        let existing = await readExisting(path: fullPath, log: log)
+        let payload = contents(preserving: existing)
+
         let stage = FileManager.default.temporaryDirectory
             .appendingPathComponent("findmy-state-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: stage) }
-
-        let payload = contents()
         try payload.write(to: stage.appendingPathComponent(stateFile))
 
         log("Clearing Find My state (\(activeKey) = false)\u{2026}")
@@ -128,18 +137,43 @@ enum FindMyState {
         log("Find My state cleared.")
     }
 
+    // MARK: - Reading
+
+    /// The device's current state dictionary, or nil when it cannot be read.
+    ///
+    /// Best-effort by design: the AFC the gateway exposes is the sandboxed one,
+    /// and a system-group path is exactly what it is most likely to refuse.  A
+    /// refusal is reported and the caller falls back to the minimal dictionary.
+    private static func readExisting(path: String, log: @escaping (String) -> Void) async -> [String: Any]? {
+        guard let gateway = Minimuxer.shared().ideviceGateway else { return nil }
+        do {
+            let data = try await gateway.afcRead(path: path)
+            guard !data.isEmpty,
+                  let plist = try? PropertyListSerialization.propertyList(
+                    from: data, options: [], format: nil) as? [String: Any] else {
+                log("Find My state: the existing file is not a readable dictionary, writing a fresh one.")
+                return nil
+            }
+            log("Find My state: read \(plist.count) existing key(s).")
+            return plist
+        } catch {
+            log("Find My state: the existing file could not be read "
+                + "(\(error.localizedDescription)), writing a fresh one.")
+            return nil
+        }
+    }
+
     // MARK: - Payload
 
     /// The bytes written to `FMIPStateInfo.plist`.
     ///
-    /// Binary, matching the format the device itself writes for this file.  The
-    /// key set is deliberately minimal: `fmipActive` is the one the restore
-    /// daemon reads, and a file carrying only it is a valid plist the daemon
-    /// accepts.  `FixFMI` preserves the rest of the dictionary because it edits
-    /// a file it just read; this path cannot read, so it writes the smallest
-    /// dictionary that answers the question the daemon asks.
-    static func contents() -> Data {
-        let values: [String: Any] = [activeKey: false]
+    /// Binary, matching the format the device itself writes for this file.  When
+    /// the existing dictionary was readable it is carried over whole with only
+    /// `fmipActive` changed; otherwise the file is written from the one key the
+    /// restore daemon reads.
+    static func contents(preserving existing: [String: Any]?) -> Data {
+        var values = existing ?? [:]
+        values[activeKey] = false
         return (try? PropertyListSerialization.data(fromPropertyList: values,
                                                     format: .binary,
                                                     options: 0)) ?? Data()
