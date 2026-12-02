@@ -251,8 +251,16 @@ final class HideAccountModel: ObservableObject {
             append("Done.")
             notice = "Done.\nThe device needs to reboot to apply the changes. Tap \"Reboot now\" to restart it."
         } catch {
-            append("Failed.")
-            notice = "The change could not be applied.\nTry again, or contact @idevice_channel1."
+            // The reason used to be swallowed here: the log said "Failed." and
+            // the notice said "try again", so a deterministic failure (a missing
+            // manifest table, a refused restore) looked like a flaky one and the
+            // only way to find out what happened was to pull idevicepro.log off
+            // the device.  The line is short and user-facing; the full text still
+            // goes to the log sink.
+            let reason = (error as? LocalizedError)?.errorDescription
+                ?? error.localizedDescription
+            append("Failed: \(reason)")
+            notice = "The change could not be applied.\n\(reason)"
         }
     }
 

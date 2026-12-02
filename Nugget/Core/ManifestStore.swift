@@ -109,6 +109,83 @@ struct ManifestStore {
         return db
     }
 
+    // MARK: - Creating
+
+    /// Create the `Files` / `Properties` tables when the manifest does not exist.
+    ///
+    /// A Partial Restore synthesises its backup from nothing: `HostManifests
+    /// .ensure` writes `Status.plist` / `Manifest.plist` / `Info.plist` but never
+    /// a `Manifest.db`, and `pruneAndInject(prune: false)` skips the prune that
+    /// would otherwise be the first thing to open the database.  `sqlite3_open`
+    /// then creates a zero-byte file, and the first `upsert` fails with
+    /// "no such table: Files" - which is exactly what the run log showed as
+    /// "Injecting 3 tweak file(s)..." followed by "Failed." with no reason.
+    ///
+    /// The schema is the backup 3.3 one the device itself writes, so a manifest
+    /// created here is indistinguishable from one the device uploaded.
+    ///
+    /// - Returns: true when the tables were created, false when they already
+    ///   existed (the normal case for a pruned, device-produced manifest).
+    @discardableResult
+    func createSchemaIfNeeded() throws -> Bool {
+        let db = try open()
+        defer { sqlite3_close(db) }
+
+        // `sqlite_master` rather than a `CREATE TABLE IF NOT EXISTS`: the answer
+        // is needed for the log line, and a table that exists with the wrong
+        // columns must not be silently accepted.
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db,
+                                 "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Files'",
+                                 -1, &stmt, nil) == SQLITE_OK else {
+            throw iDeviceProError("Manifest.db: could not read sqlite_master at \(dbPath)")
+        }
+        let hasFiles = sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_int(stmt, 0) > 0
+        if hasFiles { return false }
+
+        let schema = """
+            CREATE TABLE Files (
+                fileID TEXT PRIMARY KEY,
+                domain TEXT,
+                relativePath TEXT,
+                flags INTEGER,
+                file BLOB
+            );
+            CREATE TABLE Properties (key TEXT PRIMARY KEY, value BLOB);
+            """
+        guard sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK else {
+            throw iDeviceProError("Manifest.db: could not create the Files table at \(dbPath) "
+                + "(\(String(cString: sqlite3_errmsg(db))))")
+        }
+
+        // The device's own manifest carries these four, and the restore agent
+        // reads `Version` to decide which manifest dialect it is holding.  An
+        // empty `Properties` table is not the same thing as an absent one.
+        let properties: [(String, String)] = [
+            ("Version", "3.3"),
+            ("Date", String(Int(Date().timeIntervalSince1970))),
+            ("SystemDomainsVersion", "24.0"),
+            ("WasPasscodeSet", "false"),
+        ]
+        var insert: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO Properties (key, value) VALUES (?, ?)",
+                                 -1, &insert, nil) == SQLITE_OK, let insert else {
+            throw iDeviceProError("Manifest.db: could not prepare the Properties insert at \(dbPath)")
+        }
+        defer { sqlite3_finalize(insert) }
+        for (key, value) in properties {
+            sqlite3_reset(insert)
+            sqlite3_clear_bindings(insert)
+            sqlite3_bind_text(insert, 1, key, -1, ManifestSchema.transient)
+            sqlite3_bind_text(insert, 2, value, -1, ManifestSchema.transient)
+            guard sqlite3_step(insert) == SQLITE_DONE else {
+                throw iDeviceProError("Manifest.db: could not write the \(key) property at \(dbPath)")
+            }
+        }
+        return true
+    }
+
     // MARK: - Writing rows
 
     /// Insert (or replace) one file row.

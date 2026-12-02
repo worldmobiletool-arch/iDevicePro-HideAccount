@@ -244,6 +244,15 @@ enum BackupInjector {
                 + "container's other files are left as the device has them")
         } else { preservedDirectories = []; preservedFileMetadata = [:] }
 
+        // A Partial Restore has no device-uploaded Manifest.db to prune, so
+        // nothing has opened the database yet and `sqlite3_open` below would
+        // create a zero-byte file whose first INSERT fails with "no such table:
+        // Files".  That is the failure the run log showed as "Injecting 3 tweak
+        // file(s)…" followed by "Failed." with no reason attached.
+        if try store.createSchemaIfNeeded() {
+            AppLog.write("Manifest.db: created the Files table (no device manifest to prune)")
+        }
+
         let tweakStage = StageTimer("inject tweaks")
         AppLog.write("Injecting \(tweakPayloads.count) tweak file(s)…")
         let report = try TweakInjector.inject(into: deviceDir, payloads: tweakPayloads, preservedDirectories: preservedDirectories,

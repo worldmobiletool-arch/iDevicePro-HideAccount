@@ -44,10 +44,23 @@ enum HideAccountApply {
     /// Builds the backup and restores it onto the device.
     ///
     /// - Parameters:
-    ///   - serial: the device identity, used as the backup's per-device folder.
+    ///   - serial: the device identity used for licensing.  The backup folder and
+    ///     the restore's source identifier are the UDID, read here.
     ///   - log: receives one short line per stage.
     static func run(serial: String, log: @escaping (String) -> Void) async throws {
-        let udid = serial
+        // The backup directory and the restore's `sourceIdentifier` are both the
+        // device UDID, never the serial number.  mobilebackup2 resolves
+        // `<backupRoot>/<sourceIdentifier>/` on the host and asks the device to
+        // restore *from that identifier*; a serial there names a directory the
+        // device has no record of, so the exchange is refused before a single
+        // payload is offered.  The serial is only the licensing identity.
+        guard let udid = try await Minimuxer.shared().core.fetchUDID(), !udid.isEmpty else {
+            throw ApplyError.notSupported(
+                "Could not read the device UDID, which names the backup directory a restore "
+                + "reads from. Unlock the device, confirm the tunnel is up, then run again.")
+        }
+        log("UDID: \(udid)")
+
         let backupRoot = AppPaths.fullBackupRoot(udid: udid)
         let deviceDir = AppPaths.deviceDir(backupRoot: backupRoot, udid: udid)
 
