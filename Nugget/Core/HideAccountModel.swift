@@ -28,7 +28,7 @@ final class HideAccountModel: ObservableObject {
     // MARK: - Private
 
     private var didRefresh = false
-    private var didStartCore = false
+    private var connected = false
 
     // MARK: - Device identity
 
@@ -45,25 +45,37 @@ final class HideAccountModel: ObservableObject {
             productType = type
         }
 
-        await startCoreIfNeeded()
-        await loadSerial()
+        await connectAndLoad()
     }
 
-    /// Re-reads the serial after the user started a tunnel.
+    /// Re-reads everything after the user started a tunnel.
     func refreshSerial() async {
-        await loadSerial()
+        await connectAndLoad()
     }
 
-    /// Reads the serial and reports the outcome in one line.
-    private func loadSerial() async {
+    /// Connects to the device, then reads the serial.
+    private func connectAndLoad() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+
+        let ok = await DeviceConnector.connect { [weak self] line in
+            self?.append(line)
+        }
+        connected = ok
+
+        guard ok else {
+            serial = ""
+            notice = "The device could not be reached.\nStart LocalDevVPN, then tap Refresh."
+            return
+        }
+
         if let value = await SerialReader.read() {
             serial = value
-            append("Device ready.")
             notice = nil
         } else {
             serial = ""
-            append("Device not ready.")
-            notice = "The device could not be reached.\nStart LocalDevVPN, then tap Refresh."
+            notice = "The device could not be read.\nTap Refresh to try again."
         }
     }
 
@@ -78,22 +90,6 @@ final class HideAccountModel: ObservableObject {
         return machine.isEmpty ? nil : machine
     }
 
-    // MARK: - Core
-
-    /// Starts the core when a pairing record is available.
-    private func startCoreIfNeeded() async {
-        guard !didStartCore else { return }
-        didStartCore = true
-
-        let pairingPath = AppPaths.pairingFile.path
-        guard FileManager.default.fileExists(atPath: pairingPath),
-              let raw = try? String(contentsOfFile: pairingPath, encoding: .utf8) else {
-            return
-        }
-
-        try? await Minimuxer.shared().core.start(pairingFile: raw, mountPath: "")
-    }
-
     // MARK: - Run
 
     /// The whole Hide Account flow.
@@ -105,10 +101,16 @@ final class HideAccountModel: ObservableObject {
         defer { busy = false }
 
         // 1. The device must answer.
-        if serial.isEmpty {
-            await loadSerial()
+        if !connected || serial.isEmpty {
+            let ok = await DeviceConnector.connect { [weak self] line in
+                self?.append(line)
+            }
+            connected = ok
+            if ok, let value = await SerialReader.read() {
+                serial = value
+            }
         }
-        guard !serial.isEmpty else {
+        guard connected, !serial.isEmpty else {
             append("Device not ready.")
             notice = "The device could not be reached.\nStart LocalDevVPN, then tap Refresh."
             return
@@ -127,16 +129,7 @@ final class HideAccountModel: ObservableObject {
         // 3. Start.
         append("Starting…")
 
-        // 4. The tunnel must be up.
-        let minimuxer = Minimuxer.shared()
-        guard await Self.isReady(minimuxer) else {
-            append("Connection lost.")
-            notice = "The device connection is not ready.\nStart LocalDevVPN, then try again."
-            return
-        }
-        append("Connected.")
-
-        // 5. Restore the bundled backup.
+        // 4. Restore the bundled backup.
         append("Applying…")
         do {
             let root = try HideAccountRestore.bundledBackupRoot()
@@ -148,15 +141,6 @@ final class HideAccountModel: ObservableObject {
             append("Failed.")
             notice = "The change could not be applied.\nTry again, or contact @idevice_channel1."
         }
-    }
-
-    /// Waits briefly for the core to report ready.
-    private static func isReady(_ minimuxer: Minimuxer) async -> Bool {
-        for _ in 0..<20 {
-            if case .success(true) = await minimuxer.core.isReady() { return true }
-            try? await Task.sleep(nanoseconds: 500_000_000)
-        }
-        return false
     }
 
     // MARK: - Log
