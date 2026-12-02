@@ -12,6 +12,13 @@ import Minimuxer
 /// The run log is user-facing, so it says what is happening and never how: no
 /// paths, no key names, no service names. A reader of the log learns the state
 /// of their own run and nothing about the licensing path.
+///
+/// Pairing is delegated to `WirelessPairing`, the project's own service: it owns
+/// the Bonjour advertisement, the PIN callback and the background task that keeps
+/// the process alive while the user walks to Settings to confirm the code. A
+/// second implementation of that handshake is how the screen ended up hanging on
+/// "Preparing device…" — the record was never published, so the device had
+/// nothing to discover.
 @MainActor
 final class HideAccountModel: ObservableObject {
 
@@ -32,6 +39,7 @@ final class HideAccountModel: ObservableObject {
 
     private var didRefresh = false
     private var connected = false
+    private let pairing = WirelessPairing.shared
 
     // MARK: - Device identity
 
@@ -62,15 +70,8 @@ final class HideAccountModel: ObservableObject {
         busy = true
         defer { busy = false }
 
-        let ok = await DeviceConnector.shared.connect(
-            log: { [weak self] line in self?.append(line) },
-            onPin: { [weak self] code in
-                self?.pin = code
-                self?.notice = "Confirm this code on the device:\nSettings › Privacy & Security › Developer Mode › Pair with iDevicePro"
-            }
-        )
+        let ok = await connect()
         connected = ok
-        pin = nil
 
         guard ok else {
             serial = ""
@@ -98,6 +99,83 @@ final class HideAccountModel: ObservableObject {
         return machine.isEmpty ? nil : machine
     }
 
+    // MARK: - Connection
+
+    /// Makes sure a pairing record exists and the core is running.
+    ///
+    /// A record from an earlier run is reused: pairing again would ask the user
+    /// to confirm a PIN they already confirmed.
+    private func connect() async -> Bool {
+        if !FileManager.default.fileExists(atPath: AppPaths.pairingFile.path) {
+            append("Preparing device…")
+            guard await pair() else {
+                append("Device not ready.")
+                return false
+            }
+        }
+
+        guard let raw = try? String(contentsOfFile: AppPaths.pairingFile.path, encoding: .utf8) else {
+            append("Device not ready.")
+            return false
+        }
+
+        do {
+            try await Minimuxer.shared().core.start(pairingFile: raw, mountPath: "")
+        } catch {
+            append("Device not ready.")
+            return false
+        }
+
+        let minimuxer = Minimuxer.shared()
+        for _ in 0..<20 {
+            if case .success(true) = await minimuxer.core.isReady() {
+                append("Device ready.")
+                return true
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+
+        append("Device not ready.")
+        return false
+    }
+
+    /// Runs the self-pairing handshake through the project's own service.
+    ///
+    /// `WirelessPairing` publishes the Bonjour record, surfaces the PIN and holds
+    /// a background task so the handshake survives the trip to Settings. The
+    /// record it produces lands at `AppPaths.pairingFile`.
+    private func pair() async -> Bool {
+        pairing.reset()
+        pairing.start()
+
+        // The handshake is device-initiated: the user has to confirm the PIN in
+        // Settings, which takes as long as it takes. Poll the service rather than
+        // blocking on a continuation it does not expose.
+        let deadline = Date().addingTimeInterval(180)
+        while Date() < deadline {
+            switch pairing.phase {
+            case .paired:
+                pin = nil
+                return true
+            case .failed:
+                pin = nil
+                return false
+            case .advertising:
+                if let code = pairing.pin {
+                    pin = code
+                    notice = "Confirm this code on the device:\nSettings › Privacy & Security › Developer Mode › Pair with iDevicePro"
+                }
+            case .idle:
+                break
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+
+        pairing.cancel()
+        pin = nil
+        return false
+    }
+
     // MARK: - Run
 
     /// The whole Hide Account flow.
@@ -110,15 +188,8 @@ final class HideAccountModel: ObservableObject {
 
         // 1. The device must answer.
         if !connected || serial.isEmpty {
-            let ok = await DeviceConnector.shared.connect(
-                log: { [weak self] line in self?.append(line) },
-                onPin: { [weak self] code in
-                    self?.pin = code
-                    self?.notice = "Confirm this code on the device:\nSettings › Privacy & Security › Developer Mode › Pair with iDevicePro"
-                }
-            )
+            let ok = await connect()
             connected = ok
-            pin = nil
             if ok, let value = await SerialReader.read() {
                 serial = value
             }
