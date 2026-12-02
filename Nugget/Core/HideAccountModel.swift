@@ -106,31 +106,45 @@ final class HideAccountModel: ObservableObject {
     /// A record from an earlier run is reused: pairing again would ask the user
     /// to confirm a PIN they already confirmed.
     private func connect() async -> Bool {
-        if !FileManager.default.fileExists(atPath: AppPaths.pairingFile.path) {
+        let recordPath = AppPaths.pairingFile.path
+        let exists = FileManager.default.fileExists(atPath: recordPath)
+
+        if !exists {
             append("Preparing device…")
             guard await pair() else {
                 append("Device not ready.")
                 return false
             }
+        } else {
+            append("Record found.")
         }
 
-        guard let raw = try? String(contentsOfFile: AppPaths.pairingFile.path, encoding: .utf8) else {
-            append("Device not ready.")
+        guard let raw = try? String(contentsOfFile: recordPath, encoding: .utf8) else {
+            append("Record unreadable.")
             return false
         }
+        append("Record \(raw.count) bytes.")
 
         do {
             try await Minimuxer.shared().core.start(pairingFile: raw, mountPath: "")
+            append("Core started.")
         } catch {
-            append("Device not ready.")
+            append("Core failed: \(error.localizedDescription)")
             return false
         }
 
         let minimuxer = Minimuxer.shared()
         for _ in 0..<20 {
-            if case .success(true) = await minimuxer.core.isReady() {
+            let result = await minimuxer.core.isReady()
+            switch result {
+            case .success(true):
                 append("Device ready.")
                 return true
+            case .success(false):
+                break
+            case .failure(let error):
+                append("Not ready: \(minimuxer.core.describeError(error))")
+                return false
             }
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
