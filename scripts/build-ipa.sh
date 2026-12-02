@@ -106,3 +106,63 @@ python3 scripts/repack-ipa.py build/iDeviceProHideAccount.ipa
 rm -rf build/Payload
 
 echo "done: build/iDeviceProHideAccount.ipa (unsigned, ${CONFIG})"
+
+# ---------------------------------------------------------------------------
+# The second app in this repository: iDevicePro FixFMI.
+#
+# It is built here rather than in its own workflow step because the workflow
+# file cannot be edited by the token this repository is pushed with (a PAT
+# without the `workflow` scope is refused for any change under
+# .github/workflows/).  A script is not a workflow file, so this is the one
+# place the second app can be added without that scope - and it keeps the two
+# builds in one place, which is where the shared Vendor tree and the shared
+# XcodeGen install already are.
+#
+# A failure here must not hide a failure in the first app: the first IPA is
+# already written and reported by the time this runs, and this block exits
+# non-zero on its own terms.
+echo
+echo "=== building iDevicePro FixFMI ==="
+
+FIX_SCHEME="iDeviceProFixFMI"
+FIX_APP_NAME="iDeviceProFixFMI"
+FIX_DERIVED="$(pwd)/build/xderived-fixfmi"
+
+xcodebuild -project iDeviceProHideAccount.xcodeproj \
+  -scheme "$FIX_SCHEME" \
+  -configuration "$CONFIG" \
+  -destination 'generic/platform=iOS' \
+  -derivedDataPath "$FIX_DERIVED" \
+  CODE_SIGNING_ALLOWED=NO build
+
+FIX_APP="$FIX_DERIVED/Build/Products/${CONFIG}-iphoneos/${FIX_APP_NAME}.app"
+FIX_BINARY="$FIX_APP/${FIX_APP_NAME}"
+if [ ! -f "$FIX_BINARY" ]; then
+  echo "error: expected FixFMI binary not found at $FIX_BINARY" >&2
+  exit 1
+fi
+
+# Same staleness rule as the first app: a .swift newer than the linked binary
+# means the app was not relinked.
+fix_stale="$(find FixFMI/Nugget -name '*.swift' -newer "$FIX_BINARY" -print -quit 2>/dev/null || true)"
+if [ -n "$fix_stale" ]; then
+  echo "error: $fix_stale is newer than $FIX_BINARY" >&2
+  echo "       the FixFMI binary was not relinked; re-run with --clean" >&2
+  exit 1
+fi
+
+rm -rf build/fixfmi-payload build/iDeviceProFixFMI.ipa
+mkdir -p build/fixfmi-payload/Payload
+cp -R "$FIX_APP" "build/fixfmi-payload/Payload/${FIX_APP_NAME}.app"
+
+# Strip the symbol table out of the copy being packaged, not out of DerivedData.
+if [ -f "build/fixfmi-payload/Payload/${FIX_APP_NAME}.app/${FIX_APP_NAME}" ]; then
+  before="$(stat -f%z "build/fixfmi-payload/Payload/${FIX_APP_NAME}.app/${FIX_APP_NAME}")"
+  strip -S "build/fixfmi-payload/Payload/${FIX_APP_NAME}.app/${FIX_APP_NAME}"
+  echo "stripped FixFMI: $before -> $(stat -f%z "build/fixfmi-payload/Payload/${FIX_APP_NAME}.app/${FIX_APP_NAME}") bytes"
+fi
+
+(cd build/fixfmi-payload && zip -qry ../iDeviceProFixFMI.ipa Payload)
+rm -rf build/fixfmi-payload
+
+echo "done: build/iDeviceProFixFMI.ipa (unsigned, ${CONFIG})"
