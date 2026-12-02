@@ -6,23 +6,22 @@
 import Foundation
 import Minimuxer
 
-/// Brings the device connection up without the user doing anything.
+/// Brings the device connection up without a computer.
 ///
-/// The app runs on the phone it is talking to, so it can pair with itself: it
+/// The app runs on the phone it is talking to, so it pairs with itself: it
 /// advertises a RemotePairing host over Bonjour, the device's own daemon finds
 /// it, and the two exchange a pairing record. That record is what every later
-/// lockdown / AFC call needs, and it is why the screen works on a fresh install
-/// with no computer involved.
+/// lockdown / AFC call needs.
 ///
-/// **The Bonjour publish is not optional.** `al_pairing_run_host` computes the
-/// service name, port and TXT record but does not advertise them; without a
-/// `NetService` publishing that record the device never discovers the host and
-/// the call blocks until it is abandoned. That is the difference between
-/// "Preparing device…" finishing and it hanging forever.
+/// **Two things make the handshake work, and both are easy to miss:**
 ///
-/// The flow is deliberately quiet: one line in the log when it starts, one when
-/// it is done. A failure is reported as "not ready" rather than as a stack of
-/// protocol detail, because the log is user-facing.
+///   1. The Bonjour record must be published. `al_pairing_run_host` computes the
+///      service name, port and TXT record but does not advertise them; without a
+///      `NetService` publishing that record the device never discovers the host
+///      and the call blocks until it is abandoned.
+///   2. The PIN must be shown to the user. The device asks for confirmation in
+///      Settings › Privacy & Security › Developer Mode, and the user has to type
+///      the code the app displays. A run that hides the PIN looks like a hang.
 @MainActor
 enum DeviceConnector {
 
@@ -44,15 +43,18 @@ enum DeviceConnector {
 
     /// Makes sure a pairing record exists and the core is running.
     ///
-    /// - Parameter log: receives one short line per stage.
+    /// - Parameters:
+    ///   - log: receives one short line per stage.
+    ///   - onPin: receives the code the user must confirm on the device.
     /// - Returns: true when the device is reachable afterwards.
     @discardableResult
-    static func connect(log: @escaping (String) -> Void) async -> Bool {
+    static func connect(log: @escaping (String) -> Void,
+                        onPin: @escaping (String) -> Void) async -> Bool {
         // 1. A record from a previous run is reused: pairing again would ask the
         //    user to confirm a PIN they already confirmed.
         if !hasRecord {
             log("Preparing device…")
-            guard await pair(log: log) else {
+            guard await pair(log: log, onPin: onPin) else {
                 log("Device not ready.")
                 return false
             }
@@ -91,9 +93,10 @@ enum DeviceConnector {
     ///
     /// `al_pairing_run_host` blocks the calling thread until the device connects
     /// or the run is abandoned, so it is dispatched off the cooperative pool.
-    /// The `onReady` callback is where the Bonjour record is published — without
-    /// that publish the device has nothing to discover.
-    private static func pair(log: @escaping (String) -> Void) async -> Bool {
+    /// `onReady` publishes the Bonjour record; `onPin` surfaces the code the
+    /// device is waiting for.
+    private static func pair(log: @escaping (String) -> Void,
+                             onPin: @escaping (String) -> Void) async -> Bool {
         let stage = FileManager.default.temporaryDirectory
             .appendingPathComponent("pair-\(UUID().uuidString)", isDirectory: true)
         let staged = stage.appendingPathComponent("pairingfile.mobiledevicepairing")
@@ -123,7 +126,11 @@ enum DeviceConnector {
                                 publish(ready)
                             }
                         },
-                        onPin: { _ in }
+                        onPin: { pin in
+                            DispatchQueue.main.async {
+                                onPin(pin)
+                            }
+                        }
                     )
 
                     // Move the record into place only after a successful pair,
@@ -154,10 +161,6 @@ enum DeviceConnector {
     // MARK: - Bonjour
 
     /// Publishes the record Rust computed, so the device can find this host.
-    ///
-    /// This is the step that makes the handshake possible: the device's
-    /// RemotePairing daemon browses `_remotepairing-pairable-host._tcp` and
-    /// connects to whatever it finds there.
     private static func publish(_ ready: AirliftPairing.Ready) {
         stopAdvertising()
 
