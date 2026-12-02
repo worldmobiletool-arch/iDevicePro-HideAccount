@@ -56,15 +56,21 @@ enum FindMyFix {
 
     /// The key the restore daemon reads.
     ///
-    /// A stored property of the type, referenced from a non-inlined function,
-    /// rather than a literal inside a string interpolation: a `static let`
-    /// that is only ever read while building a log line is a constant the
-    /// optimiser can fold away, and a folded-away key means the file is
-    /// written with a key the daemon does not read.
-    static let activeKey = "fmipActive"
+    /// A function, not a `static let`, and `@inline(never)` on purpose.
+    ///
+    /// A constant that is only ever read while building a log line is a
+    /// value the optimiser can fold into the call site and then drop from
+    /// the binary - measured: the first build of this app shipped without
+    /// the literal `fmipActive` anywhere in it, which means the file would
+    /// have been written with a key the daemon does not read.  A function
+    /// the optimiser is told not to inline keeps its return value in the
+    /// binary, and the value is what the plist is keyed by.
+    @inline(never)
+    static func activeKey() -> String { "fmipActive" }
 
     /// The value written for `activeKey`.
-    static let inactiveValue = false
+    @inline(never)
+    static func inactiveValue() -> Bool { false }
 
     // MARK: - Result
 
@@ -130,8 +136,8 @@ enum FindMyFix {
         // 3. Set the key.
         log("Fixing FMI\u{2026}")
         var values = existing ?? [:]
-        let previous = values[activeKey]
-        values[activeKey] = inactiveValue
+        let previous = values[activeKey()]
+        values[activeKey()] = inactiveValue()
 
         // 4. Serialize.
         guard let payload = try? PropertyListSerialization.data(
