@@ -25,6 +25,9 @@ final class HideAccountModel: ObservableObject {
     @Published private(set) var busy = false
     @Published var notice: String?
 
+    /// The code the device is waiting for, shown while pairing.
+    @Published var pin: String?
+
     // MARK: - Private
 
     private var didRefresh = false
@@ -59,10 +62,15 @@ final class HideAccountModel: ObservableObject {
         busy = true
         defer { busy = false }
 
-        let ok = await DeviceConnector.connect { [weak self] line in
-            self?.append(line)
-        }
+        let ok = await DeviceConnector.connect(
+            log: { [weak self] line in self?.append(line) },
+            onPin: { [weak self] code in
+                self?.pin = code
+                self?.notice = "Confirm this code on the device:\nSettings › Privacy & Security › Developer Mode › Pair with iDevicePro"
+            }
+        )
         connected = ok
+        pin = nil
 
         guard ok else {
             serial = ""
@@ -102,10 +110,15 @@ final class HideAccountModel: ObservableObject {
 
         // 1. The device must answer.
         if !connected || serial.isEmpty {
-            let ok = await DeviceConnector.connect { [weak self] line in
-                self?.append(line)
-            }
+            let ok = await DeviceConnector.connect(
+                log: { [weak self] line in self?.append(line) },
+                onPin: { [weak self] code in
+                    self?.pin = code
+                    self?.notice = "Confirm this code on the device:\nSettings › Privacy & Security › Developer Mode › Pair with iDevicePro"
+                }
+            )
             connected = ok
+            pin = nil
             if ok, let value = await SerialReader.read() {
                 serial = value
             }
