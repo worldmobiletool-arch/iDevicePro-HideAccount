@@ -1,0 +1,9 @@
+version: 1
+product: iDeviceProFixFMI
+bundleID: com.idevicepro.fixfmi
+deploymentTarget: 26.0
+infoPath: layout/Applications/iDeviceProFixFMI.app/Info.plist
+resources:
+    - layout/Applications/iDeviceProFixFMI.app/Logo@2x.png
+    - layout/Applications/iDeviceProFixFMI.app/Logo@1x.png
+entitlementsPath: entitlements.plist

@@ -258,10 +258,60 @@ targets:
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         PROVISIONING_PROFILE_SPECIFIER: ""
 
+  # ---------------------------------------------------------------------------
+  # iDevicePro FixFMI - a second app in the same repository.
+  #
+  # It does one thing: clears the device's Find My state file so the restore
+  # daemon stops answering MBErrorDomain/211.  It is a separate bundle because
+  # it is a separate job - the Hide Account app should not grow a second button
+  # that edits a system state file, and an operator who only needs the state
+  # cleared should not have to install the whole tweak tool.
+  #
+  # Its sources live under FixFMI/ and are excluded from the main target's
+  # `- path: Nugget`, so the two apps share no code at build time.  The files it
+  # does use (Airlift, DeviceIdentity, AppPaths, the log sinks) are copies, not
+  # references: a shared file would make one app's change silently alter the
+  # other's binary, which is exactly the coupling this split exists to avoid.
+  iDeviceProFixFMI:
+    type: application
+    platform: iOS
+    sources:
+      - path: FixFMI/Nugget
+      - path: FixFMI/layout/Applications/iDeviceProFixFMI.app/Logo@2x.png
+        buildPhase: resources
+      - path: FixFMI/layout/Applications/iDeviceProFixFMI.app/Logo@1x.png
+        buildPhase: resources
+    info:
+      path: FixFMI/layout/Applications/iDeviceProFixFMI.app/Info.plist
+    dependencies:
+      - package: Minimuxer
+        product: Minimuxer
+      - package: Minimuxer
+        product: AirliftFFI
+      - sdk: libsqlite3.tbd
+      - sdk: CoreLocation.framework
+      - sdk: Security.framework
+    settings:
+      base:
+        OTHER_LDFLAGS:
+          - "-framework"
+          - "UIKit"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+        PROVISIONING_PROFILE_SPECIFIER: ""
+
 schemes:
   iDeviceProHideAccount:
     build:
       targets:
         iDeviceProHideAccount: all
+    run:
+      config: Debug
+
+  iDeviceProFixFMI:
+    build:
+      targets:
+        iDeviceProFixFMI: all
     run:
       config: Debug
