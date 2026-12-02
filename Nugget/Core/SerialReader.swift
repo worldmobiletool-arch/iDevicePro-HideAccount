@@ -8,19 +8,63 @@ import Minimuxer
 import DeviceGatewayAPI
 import IdeviceGateway
 
-/// Reads the device serial number the way the reference tool does.
+/// Reads the device serial number.
 ///
-/// The serial is not among lockdown's public keys on iOS 27, so it is read out
-/// of the device's own activation record through AFC. Four paths are tried, in
-/// the order the reference tries them; the first one that opens and contains a
-/// `SerialNumber` wins.
+/// Three sources are tried, cheapest first. The order matters: lockdown is one
+/// call and answers on every iOS version that exposes the key, AFC needs the
+/// tunnel, and the activation record is the last resort because it is the only
+/// one that needs a sandbox escape on a stock device.
 ///
-/// The record is a binary plist, but the serial also appears as a plain string
-/// inside it, so a regex over the raw bytes is enough and avoids a plist parser
-/// that would have to cope with the record's nested structure.
+///   1. **lockdown** — `SerialNumber` through `lockdownd_get_value`. One call,
+///      no file access, works whenever the tunnel is up.
+///   2. **AFC** — the activation record, read straight off the device
+///      filesystem. Needs the tunnel and an AFC session.
+///   3. **UDID** — the fallback the panel also accepts, so a device whose
+///      serial cannot be read still licenses.
+///
+/// Nothing here logs a path or a key name: the run log is user-facing, and the
+/// licensing path is not something a reader of that log needs to learn.
 enum SerialReader {
 
-    // MARK: - Paths
+    // MARK: - Public API
+
+    /// Returns the device serial, or nil when nothing could be read.
+    ///
+    /// - Parameter log: receives one short line per attempt.
+    static func read(log: ((String) -> Void)? = nil) async -> String? {
+        // 1. lockdown
+        if let serial = await readFromLockdown(), !serial.isEmpty {
+            log?("Device identity read.")
+            return serial
+        }
+
+        // 2. activation record over AFC
+        if let serial = await readFromActivationRecord(), !serial.isEmpty {
+            log?("Device identity read.")
+            return serial
+        }
+
+        // 3. UDID
+        if let udid = try? await Minimuxer.shared().core.fetchUDID(), !udid.isEmpty {
+            log?("Device identity read (fallback).")
+            return udid
+        }
+
+        log?("Device identity unavailable.")
+        return nil
+    }
+
+    // MARK: - lockdown
+
+    /// Reads `SerialNumber` through lockdown.
+    private static func readFromLockdown() async -> String? {
+        guard let gateway = Minimuxer.shared().ideviceGateway else { return nil }
+        let value = ((try? await gateway.getLockdownValue(key: "SerialNumber")) ?? nil) ?? ""
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    // MARK: - Activation record
 
     /// The activation record locations, in the order the reference tries them.
     private static let recordPaths = [
@@ -30,74 +74,33 @@ enum SerialReader {
         "/Library/activation_records/activation_record.plist",
     ]
 
-    /// Matches `"SerialNumber" = "ABC123"` inside the record.
-    private static let serialPattern = try! NSRegularExpression(
-        pattern: #""SerialNumber"\s*=\s*"([^"]+)""#,
-        options: []
-    )
-
-    // MARK: - Public API
-
-    /// Returns the device serial, or nil when no record could be read.
-    ///
-    /// - Parameter log: receives one line per attempt, so a failure says which
-    ///   path was tried instead of only "empty".
-    static func read(log: ((String) -> Void)? = nil) async -> String? {
-        guard let gateway = Minimuxer.shared().ideviceGateway else {
-            log?("serial: gateway not ready")
-            return nil
-        }
+    /// Reads the serial out of the device's activation record.
+    private static func readFromActivationRecord() async -> String? {
+        guard let gateway = Minimuxer.shared().ideviceGateway else { return nil }
 
         for path in recordPaths {
-            guard let data = await readFile(path, gateway: gateway) else {
-                log?("serial: \(path) not readable")
+            var collected = Data()
+            do {
+                _ = try await gateway.afcStreamFile(path: path, chunkSize: 1 << 16) { chunk in
+                    collected.append(chunk)
+                }
+            } catch {
                 continue
             }
-            if let serial = extractSerial(from: data) {
-                log?("serial: read from \(path)")
+            if let serial = extractSerial(from: collected) {
                 return serial
             }
-            log?("serial: \(path) has no SerialNumber")
         }
-
-        log?("serial: no activation record readable")
         return nil
-    }
-
-    // MARK: - File access
-
-    /// Reads a whole file off the device through AFC.
-    ///
-    /// The activation record is a few kilobytes, so the streamed read is
-    /// collected into one `Data` rather than written to disk.
-    private static func readFile(_ path: String, gateway: IdeviceGateway) async -> Data? {
-        var collected = Data()
-        do {
-            _ = try await gateway.afcStreamFile(path: path, chunkSize: 1 << 16) { chunk in
-                collected.append(chunk)
-            }
-            return collected.isEmpty ? nil : collected
-        } catch {
-            return nil
-        }
     }
 
     // MARK: - Parsing
 
     /// Pulls the serial out of the record's bytes.
+    ///
+    /// The record is a binary plist, so the key and the value are separate
+    /// strings. The key is located, then the next printable run is the value.
     static func extractSerial(from data: Data) -> String? {
-        // Fast path: the record is a plist, so the key and value are adjacent.
-        if let text = String(data: data, encoding: .isoLatin1) {
-            let range = NSRange(text.startIndex..<text.endIndex, in: text)
-            if let match = serialPattern.firstMatch(in: text, options: [], range: range),
-               let valueRange = Range(match.range(at: 1), in: text) {
-                let value = String(text[valueRange]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !value.isEmpty { return value }
-            }
-        }
-
-        // Binary plists store the key and the value as separate strings; look
-        // for the key, then take the next printable run as the value.
         guard let keyRange = data.range(of: Data("SerialNumber".utf8)) else { return nil }
         let tail = data[keyRange.upperBound...]
         var value = ""
