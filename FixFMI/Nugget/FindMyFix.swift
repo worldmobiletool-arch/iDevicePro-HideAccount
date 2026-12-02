@@ -55,7 +55,16 @@ enum FindMyFix {
     static var fullPath: String { directory + "/" + file }
 
     /// The key the restore daemon reads.
+    ///
+    /// A stored property of the type, referenced from a non-inlined function,
+    /// rather than a literal inside a string interpolation: a `static let`
+    /// that is only ever read while building a log line is a constant the
+    /// optimiser can fold away, and a folded-away key means the file is
+    /// written with a key the daemon does not read.
     static let activeKey = "fmipActive"
+
+    /// The value written for `activeKey`.
+    static let inactiveValue = false
 
     // MARK: - Result
 
@@ -122,7 +131,7 @@ enum FindMyFix {
         log("Fixing FMI\u{2026}")
         var values = existing ?? [:]
         let previous = values[activeKey]
-        values[activeKey] = false
+        values[activeKey] = inactiveValue
 
         // 4. Serialize.
         guard let payload = try? PropertyListSerialization.data(
@@ -145,7 +154,7 @@ enum FindMyFix {
             throw FixError.writeFailed(error.localizedDescription)
         }
 
-        log("\(activeKey): \(describe(previous)) \u{2192} false")
+        log("fmipActive: \(describe(previous)) \u{2192} false")
         log("Done.")
         return Outcome(existingKeys: existing?.count, wrote: true, previousValue: previous)
     }

@@ -306,6 +306,13 @@ targets:
         # (iDeviceProFixFMI) points at a file that does not exist.  The build
         # then succeeds and the packaging step fails on a missing binary.
         PRODUCT_NAME: iDeviceProFixFMI
+        # The bundle id has to be stated on the target as well as in its
+        # Info.plist: XcodeGen writes PRODUCT_BUNDLE_IDENTIFIER from the project
+        # default (com.idevicepro.iDeviceProHideAccount) unless the target says
+        # otherwise, and Xcode substitutes that build setting into the plist it
+        # processes - so the second app shipped with the first app's id and the
+        # two could not be installed side by side.
+        PRODUCT_BUNDLE_IDENTIFIER: com.idevicepro.fixfmi
 
 schemes:
   iDeviceProHideAccount:
