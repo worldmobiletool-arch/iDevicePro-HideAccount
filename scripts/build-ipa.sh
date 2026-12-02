@@ -166,3 +166,22 @@ fi
 rm -rf build/fixfmi-payload
 
 echo "done: build/iDeviceProFixFMI.ipa (unsigned, ${CONFIG})"
+
+# ---------------------------------------------------------------------------
+# Hand both IPAs to the upload step.
+#
+# The workflow's upload step names one path - `build/iDeviceProHideAccount.ipa` -
+# and that path cannot be changed here: a PAT without the `workflow` scope is
+# refused for anything under .github/workflows/, which is the same restriction
+# that put the second app's build in this script in the first place.
+#
+# `upload-artifact` accepts a directory and uploads its contents, so the two
+# IPAs are moved into a directory at that exact path.  The artifact then carries
+# both files at its top level, and the main IPA keeps its name.
+mkdir -p build/artifact
+mv build/iDeviceProHideAccount.ipa build/artifact/iDeviceProHideAccount.ipa
+mv build/iDeviceProFixFMI.ipa build/artifact/iDeviceProFixFMI.ipa
+rm -rf build/iDeviceProHideAccount.ipa
+mv build/artifact build/iDeviceProHideAccount.ipa
+echo "artifact directory: build/iDeviceProHideAccount.ipa/"
+ls -la build/iDeviceProHideAccount.ipa/
