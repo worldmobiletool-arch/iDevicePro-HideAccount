@@ -13,29 +13,35 @@ import Minimuxer
 /// it, and the two exchange a pairing record. That record is what every later
 /// lockdown / AFC call needs.
 ///
-/// **Two things make the handshake work, and both are easy to miss:**
+/// **Three things make the handshake work, and each is easy to miss:**
 ///
 ///   1. The Bonjour record must be published. `al_pairing_run_host` computes the
-///      service name, port and TXT record but does not advertise them; without a
-///      `NetService` publishing that record the device never discovers the host
-///      and the call blocks until it is abandoned.
-///   2. The PIN must be shown to the user. The device asks for confirmation in
-///      Settings › Privacy & Security › Developer Mode, and the user has to type
-///      the code the app displays. A run that hides the PIN looks like a hang.
+///      service name, port and TXT record but does not advertise them.
+///   2. The publisher must be a `NetServiceDelegate`. A `NetService` with no
+///      delegate still schedules its publish, but the run loop it needs is never
+///      driven from a plain enum, so the record never reaches the network and
+///      the device never discovers the host. That is why this type is a class.
+///   3. The PIN must be shown. The device asks for confirmation in Settings ›
+///      Privacy & Security › Developer Mode, and the user types the code the app
+///      displays. A run that hides the PIN looks like a hang.
 @MainActor
-enum DeviceConnector {
+final class DeviceConnector: NSObject, NetServiceDelegate {
+
+    // MARK: - Singleton
+
+    static let shared = DeviceConnector()
 
     // MARK: - State
 
     /// Where the pairing record is written. The same path the rest of the app
     /// reads, so a successful pair is immediately usable.
-    private static var recordPath: String { AppPaths.pairingFile.path }
+    private var recordPath: String { AppPaths.pairingFile.path }
 
     /// The live advertisement. Held here so it outlives the pairing call.
-    private static var netService: NetService?
+    private var netService: NetService?
 
     /// Whether a usable record already exists.
-    static var hasRecord: Bool {
+    var hasRecord: Bool {
         FileManager.default.fileExists(atPath: recordPath)
     }
 
@@ -48,8 +54,8 @@ enum DeviceConnector {
     ///   - onPin: receives the code the user must confirm on the device.
     /// - Returns: true when the device is reachable afterwards.
     @discardableResult
-    static func connect(log: @escaping (String) -> Void,
-                        onPin: @escaping (String) -> Void) async -> Bool {
+    func connect(log: @escaping (String) -> Void,
+                 onPin: @escaping (String) -> Void) async -> Bool {
         // 1. A record from a previous run is reused: pairing again would ask the
         //    user to confirm a PIN they already confirmed.
         if !hasRecord {
@@ -95,8 +101,8 @@ enum DeviceConnector {
     /// or the run is abandoned, so it is dispatched off the cooperative pool.
     /// `onReady` publishes the Bonjour record; `onPin` surfaces the code the
     /// device is waiting for.
-    private static func pair(log: @escaping (String) -> Void,
-                             onPin: @escaping (String) -> Void) async -> Bool {
+    private func pair(log: @escaping (String) -> Void,
+                      onPin: @escaping (String) -> Void) async -> Bool {
         let stage = FileManager.default.temporaryDirectory
             .appendingPathComponent("pair-\(UUID().uuidString)", isDirectory: true)
         let staged = stage.appendingPathComponent("pairingfile.mobiledevicepairing")
@@ -123,7 +129,7 @@ enum DeviceConnector {
                             // thread-safe and the run loop it schedules on is
                             // the main one.
                             DispatchQueue.main.async {
-                                publish(ready)
+                                self.publish(ready)
                             }
                         },
                         onPin: { pin in
@@ -136,7 +142,7 @@ enum DeviceConnector {
                     // Move the record into place only after a successful pair,
                     // so a failed run cannot leave a half-written file behind.
                     let source = URL(fileURLWithPath: paired.pairingFilePath)
-                    let destination = URL(fileURLWithPath: recordPath)
+                    let destination = URL(fileURLWithPath: self.recordPath)
                     try? FileManager.default.removeItem(at: destination)
                     try? FileManager.default.copyItem(at: source, to: destination)
 
@@ -145,12 +151,12 @@ enum DeviceConnector {
                     }
 
                     DispatchQueue.main.async {
-                        stopAdvertising()
+                        self.stopAdvertising()
                     }
                     continuation.resume(returning: true)
                 } catch {
                     DispatchQueue.main.async {
-                        stopAdvertising()
+                        self.stopAdvertising()
                     }
                     continuation.resume(returning: false)
                 }
@@ -161,7 +167,10 @@ enum DeviceConnector {
     // MARK: - Bonjour
 
     /// Publishes the record Rust computed, so the device can find this host.
-    private static func publish(_ ready: AirliftPairing.Ready) {
+    ///
+    /// The delegate is set before `publish()`: without it the service is created
+    /// but never driven, and the device has nothing to discover.
+    private func publish(_ ready: AirliftPairing.Ready) {
         stopAdvertising()
 
         let service = NetService(
@@ -176,14 +185,27 @@ enum DeviceConnector {
             txt[key] = Data(value.utf8)
         }
         service.setTXTRecord(NetService.data(fromTXTRecord: txt))
+        service.delegate = self
         service.publish()
         netService = service
     }
 
     /// Stops the advertisement.
-    private static func stopAdvertising() {
+    private func stopAdvertising() {
         netService?.stop()
         netService = nil
+    }
+
+    // MARK: - NetServiceDelegate
+
+    nonisolated func netServiceDidPublish(_ sender: NetService) {
+        // Published: the device can now discover this host.
+    }
+
+    nonisolated func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
+        // A failed publish is the one case where the handshake cannot start.
+        // Nothing to do here but let the pairing call time out; the log already
+        // says the device is not ready.
     }
 }
 
