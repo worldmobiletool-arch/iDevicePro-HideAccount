@@ -300,6 +300,12 @@ targets:
           - "$(inherited)"
           - "@executable_path/Frameworks"
         PROVISIONING_PROFILE_SPECIFIER: ""
+        # XcodeGen derives PRODUCT_NAME from the *project* name unless the target
+        # says otherwise, so without this the second app is built as
+        # iDeviceProHideAccount.app and its CFBundleExecutable
+        # (iDeviceProFixFMI) points at a file that does not exist.  The build
+        # then succeeds and the packaging step fails on a missing binary.
+        PRODUCT_NAME: iDeviceProFixFMI
 
 schemes:
   iDeviceProHideAccount:
