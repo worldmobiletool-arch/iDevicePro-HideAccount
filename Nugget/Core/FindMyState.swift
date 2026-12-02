@@ -117,7 +117,7 @@ enum FindMyState {
         let payload = contents()
         try payload.write(to: stage.appendingPathComponent(stateFile))
 
-        log("Clearing Find My state (\(activeKey) = false)\u2026")
+        log("Clearing Find My state (\(activeKey) = false)\u{2026}")
         do {
             try await Airlift.writeDir(pairingPath: pairingPath,
                                        sourceDir: stage.path,
