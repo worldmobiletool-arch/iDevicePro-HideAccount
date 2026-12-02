@@ -62,7 +62,7 @@ final class HideAccountModel: ObservableObject {
         busy = true
         defer { busy = false }
 
-        let ok = await DeviceConnector.connect(
+        let ok = await DeviceConnector.shared.connect(
             log: { [weak self] line in self?.append(line) },
             onPin: { [weak self] code in
                 self?.pin = code
@@ -110,7 +110,7 @@ final class HideAccountModel: ObservableObject {
 
         // 1. The device must answer.
         if !connected || serial.isEmpty {
-            let ok = await DeviceConnector.connect(
+            let ok = await DeviceConnector.shared.connect(
                 log: { [weak self] line in self?.append(line) },
                 onPin: { [weak self] code in
                     self?.pin = code
