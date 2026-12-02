@@ -116,25 +116,15 @@ final class HideAccountModel: ObservableObject {
             return
         }
 
-        // 2. Licensing.
-        append("Checking registration...")
-        let check = await SerialCheck.check(serial: serial)
-        guard check.isAuthorized else {
-            append("Not registered.")
-            notice = "This device is not registered.\nContact @idevice_channel1 to activate it."
-            return
-        }
-        append("Registered.")
-
-        // 3. Start.
+        // 2. Start.
         append("Starting…")
 
-        // 4. Restore the bundled backup.
+        // 3. Apply the change.
         append("Applying…")
         do {
-            let root = try HideAccountRestore.bundledBackupRoot()
-            try HideAccountRestore.verify(root, udid: serial)
-            _ = try await RestoreRunner.run(backupRoot: root, sourceIdentifier: serial)
+            try await HideAccountApply.run(serial: serial) { [weak self] line in
+                self?.append(line)
+            }
             append("Done.")
             notice = "Done.\nThe device needs to reboot to apply the changes. Tap \"Reboot now\" to restart it."
         } catch {
