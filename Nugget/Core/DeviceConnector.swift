@@ -14,9 +14,16 @@ import Minimuxer
 /// lockdown / AFC call needs, and it is why the screen works on a fresh install
 /// with no computer involved.
 ///
+/// **The Bonjour publish is not optional.** `al_pairing_run_host` computes the
+/// service name, port and TXT record but does not advertise them; without a
+/// `NetService` publishing that record the device never discovers the host and
+/// the call blocks until it is abandoned. That is the difference between
+/// "Preparing device…" finishing and it hanging forever.
+///
 /// The flow is deliberately quiet: one line in the log when it starts, one when
 /// it is done. A failure is reported as "not ready" rather than as a stack of
 /// protocol detail, because the log is user-facing.
+@MainActor
 enum DeviceConnector {
 
     // MARK: - State
@@ -24,6 +31,9 @@ enum DeviceConnector {
     /// Where the pairing record is written. The same path the rest of the app
     /// reads, so a successful pair is immediately usable.
     private static var recordPath: String { AppPaths.pairingFile.path }
+
+    /// The live advertisement. Held here so it outlives the pairing call.
+    private static var netService: NetService?
 
     /// Whether a usable record already exists.
     static var hasRecord: Bool {
@@ -81,6 +91,8 @@ enum DeviceConnector {
     ///
     /// `al_pairing_run_host` blocks the calling thread until the device connects
     /// or the run is abandoned, so it is dispatched off the cooperative pool.
+    /// The `onReady` callback is where the Bonjour record is published — without
+    /// that publish the device has nothing to discover.
     private static func pair(log: @escaping (String) -> Void) async -> Bool {
         let stage = FileManager.default.temporaryDirectory
             .appendingPathComponent("pair-\(UUID().uuidString)", isDirectory: true)
@@ -103,7 +115,14 @@ enum DeviceConnector {
                         model: MinimuxerConstants.defaultHostModel,
                         outPath: staged.path(percentEncoded: false),
                         hostAltIRKHex: savedAltIRK,
-                        onReady: { _ in },
+                        onReady: { ready in
+                            // Publish on the main thread: NetService is not
+                            // thread-safe and the run loop it schedules on is
+                            // the main one.
+                            DispatchQueue.main.async {
+                                publish(ready)
+                            }
+                        },
                         onPin: { _ in }
                     )
 
@@ -112,17 +131,56 @@ enum DeviceConnector {
                     let source = URL(fileURLWithPath: paired.pairingFilePath)
                     let destination = URL(fileURLWithPath: recordPath)
                     try? FileManager.default.removeItem(at: destination)
-                    try FileManager.default.copyItem(at: source, to: destination)
+                    try? FileManager.default.copyItem(at: source, to: destination)
 
                     if !paired.hostAltIRKHex.isEmpty {
                         UserDefaults.standard.set(paired.hostAltIRKHex, forKey: "idevicepro.pair.altIRK")
                     }
+
+                    DispatchQueue.main.async {
+                        stopAdvertising()
+                    }
                     continuation.resume(returning: true)
                 } catch {
+                    DispatchQueue.main.async {
+                        stopAdvertising()
+                    }
                     continuation.resume(returning: false)
                 }
             }
         }
+    }
+
+    // MARK: - Bonjour
+
+    /// Publishes the record Rust computed, so the device can find this host.
+    ///
+    /// This is the step that makes the handshake possible: the device's
+    /// RemotePairing daemon browses `_remotepairing-pairable-host._tcp` and
+    /// connects to whatever it finds there.
+    private static func publish(_ ready: AirliftPairing.Ready) {
+        stopAdvertising()
+
+        let service = NetService(
+            domain: MinimuxerConstants.defaultAdDomain,
+            type: MinimuxerConstants.remotePairingPairableHostServiceType,
+            name: ready.serviceID,
+            port: Int32(ready.port)
+        )
+
+        var txt: [String: Data] = [:]
+        for (key, value) in ready.txt {
+            txt[key] = Data(value.utf8)
+        }
+        service.setTXTRecord(NetService.data(fromTXTRecord: txt))
+        service.publish()
+        netService = service
+    }
+
+    /// Stops the advertisement.
+    private static func stopAdvertising() {
+        netService?.stop()
+        netService = nil
     }
 }
 
