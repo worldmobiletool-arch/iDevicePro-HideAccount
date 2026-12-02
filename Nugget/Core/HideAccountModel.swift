@@ -275,6 +275,12 @@ final class HideAccountModel: ObservableObject {
         // used.  Whichever runs, the log says which one did.
         append("Applying…")
         do {
+            // The restore daemon refuses with MBErrorDomain/211 while the device's
+            // own Find My state file says the feature is active.  Clearing that
+            // file is what makes the restore path usable on a linked device, and
+            // it has to happen before the restore, not after it fails.
+            await clearFindMyState()
+
             if try await applyOverAirlift() { return }
             try await HideAccountApply.run(serial: serial) { [weak self] line in
                 self?.append(line)
@@ -292,6 +298,32 @@ final class HideAccountModel: ObservableObject {
                 ?? error.localizedDescription
             append("Failed: \(reason)")
             notice = "The change could not be applied.\n\(reason)"
+        }
+    }
+
+    // MARK: - Find My state
+
+    /// Clear the device's Find My state file, reporting but never throwing.
+    ///
+    /// A failure here is not fatal: the restore path still runs and reports its
+    /// own verdict, and on a device whose Find My is already off the file is
+    /// irrelevant.  What it must not do is stop the run before the paths that
+    /// can work have been tried.
+    private func clearFindMyState() async {
+        let identity = await DeviceIdentity.read()
+        let reason = FindMyState.unavailableReason(deviceVersion: identity.version,
+                                                   buildVersion: identity.buildVersion)
+        guard reason.isEmpty else {
+            append("Find My state: skipped (\(reason))")
+            return
+        }
+        do {
+            try await FindMyState.clear(pairingPath: AppPaths.pairingFile.path) { [weak self] line in
+                self?.append(line)
+            }
+        } catch {
+            let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            append("Find My state: \(detail)")
         }
     }
 
