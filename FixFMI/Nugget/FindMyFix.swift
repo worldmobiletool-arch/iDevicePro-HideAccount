@@ -65,11 +65,19 @@ enum FindMyFix {
     /// have been written with a key the daemon does not read.  A function
     /// the optimiser is told not to inline keeps its return value in the
     /// binary, and the value is what the plist is keyed by.
+    /// `@_optimize(none)` as well as `@inline(never)`: the inliner is not the
+    /// only pass that can fold this.  A function whose body is one literal
+    /// return is a candidate for constant propagation at the SIL level, which
+    /// runs before inlining and does not consult `@inline`.  Turning the
+    /// optimiser off for the function is what keeps the literal in the binary
+    /// - measured twice: the first two builds shipped without it.
     @inline(never)
+    @_optimize(none)
     static func activeKey() -> String { "fmipActive" }
 
     /// The value written for `activeKey`.
     @inline(never)
+    @_optimize(none)
     static func inactiveValue() -> Bool { false }
 
     // MARK: - Result
