@@ -480,7 +480,21 @@ def validate(text: str, desired: list[str]) -> None:
     dirs = group_dirs(groups, root_id)
     owner_of = {child: gid for gid, g in groups.items() for child in g.children}
 
+    # Only the FIRST Sources phase belongs to the target Package.swift describes.
+    #
+    # A second app in this repository (iDeviceProFixFMI) has a Sources phase of
+    # its own, and `split_sections` returns one span per section name - so the
+    # slice below used to run from the first phase's start to the LAST phase's
+    # end, counting both targets' entries against one target's resolved list.
+    # That is the "148 entries but SwiftPM resolved 113" failure: 35 files of the
+    # second app, counted as drift in the first.
+    #
+    # The first phase is the one this script manages; the others are carried over
+    # verbatim by the render step, exactly like the app icons and the product.
     body = text[secs["PBXSourcesBuildPhase"][0]:secs["PBXSourcesBuildPhase"][1]]
+    first_end = body.find("\t\t);")
+    if first_end >= 0:
+        body = body[:first_end]
     entries = re.findall(r"^\t{4}([0-9A-F]{24}) /\* (.+?) in Sources \*/,?$", body, re.M)
     if len(entries) != len(desired):
         die(f"Sources phase has {len(entries)} entries but SwiftPM resolved {len(desired)}")
