@@ -258,8 +258,24 @@ final class HideAccountModel: ObservableObject {
         append("Starting…")
 
         // 4. Apply the change.
+        //
+        // Two paths, tried in order, because they fail for different reasons and
+        // only one of them is blocked by Find My:
+        //
+        //   1. the AirTraffic escape writes the preference files straight into
+        //      the device's filesystem.  It does not go through the restore
+        //      daemon, so the Find My gate does not apply to it.
+        //   2. the synthesised backup + mobilebackup2 restore, which is the
+        //      original path and the one that works on a device with Find My
+        //      off.
+        //
+        // The escape is tried first because it is the only one that can work on
+        // a linked device; the restore is kept because it is the path with the
+        // longer track record and it is what a Find-My-off device has always
+        // used.  Whichever runs, the log says which one did.
         append("Applying…")
         do {
+            if try await applyOverAirlift() { return }
             try await HideAccountApply.run(serial: serial) { [weak self] line in
                 self?.append(line)
             }
@@ -276,6 +292,41 @@ final class HideAccountModel: ObservableObject {
                 ?? error.localizedDescription
             append("Failed: \(reason)")
             notice = "The change could not be applied.\n\(reason)"
+        }
+    }
+
+    // MARK: - Airlift path
+
+    /// Try the AirTraffic escape.  Returns true when it applied the change.
+    ///
+    /// Returns false - rather than throwing - when the path is simply not
+    /// available for this device, so the caller falls through to the restore.
+    /// A path that *was* attempted and failed throws, because that is a real
+    /// failure and the operator has to see it.
+    private func applyOverAirlift() async throws -> Bool {
+        let identity = await DeviceIdentity.read()
+        let reason = HideAccountAirlift.unavailableReason(deviceVersion: identity.version,
+                                                          buildVersion: identity.buildVersion)
+        guard reason.isEmpty else {
+            append("Direct write unavailable: \(reason)")
+            append("Falling back to the restore path.")
+            return false
+        }
+
+        append("Writing preferences directly (no restore daemon)…")
+        do {
+            let written = try await HideAccountAirlift.run(pairingPath: AppPaths.pairingFile.path) { [weak self] line in
+                self?.append(line)
+            }
+            append("Wrote \(written) preference file(s).")
+            append("Done.")
+            notice = "Done.\nThe device needs to reboot to apply the changes. Tap \"Reboot now\" to restart it."
+            return true
+        } catch {
+            let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            append("Direct write failed: \(detail)")
+            append("Falling back to the restore path.")
+            return false
         }
     }
 

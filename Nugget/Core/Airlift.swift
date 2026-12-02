@@ -71,7 +71,7 @@ enum Airlift {
     /// loudly: the write reports why, and an injection that wrote nothing is an
     /// error rather than a quiet no-op.
     static func isSupported(deviceVersion: String, buildVersion: String = "") -> Bool {
-        guard !AirliftAvailability.isHidden(deviceVersion: deviceVersion, buildVersion: buildVersion) else { return false }
+        guard !AirliftAvailability.isBlocked(deviceVersion: deviceVersion, buildVersion: buildVersion) else { return false }
         // `nil` from the comparison is an unorderable version string, which is
         // the same "unknown" case the empty one is refused as.
         guard let cmp = TweakVersion.compare(deviceVersion, referenceFloor) else { return false }
@@ -81,9 +81,9 @@ enum Airlift {
     /// The reason to refuse, for the UI.
     static func unsupportedReason(deviceVersion: String, buildVersion: String = "") -> String {
         if deviceVersion.isEmpty { return "Connect the device to check AirLift support." }
-        if AirliftAvailability.isHidden(deviceVersion: deviceVersion, buildVersion: buildVersion) {
-            return "AirLift is unavailable on iOS 27.2 Beta 3 and newer. "
-                + "For iOS 27.2, a verified Beta 1 or Beta 2 build is required."
+        if AirliftAvailability.isBlocked(deviceVersion: deviceVersion, buildVersion: buildVersion) {
+            return "AirLift cannot be attempted on this iOS version. "
+                + "It needs iOS \(minimumVersion) or newer and stops at 27.2."
         }
         return isSupported(deviceVersion: deviceVersion, buildVersion: buildVersion) ? ""
             : "AirLift needs iOS \(minimumVersion) or newer — this device reports "
