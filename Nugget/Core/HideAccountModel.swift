@@ -125,6 +125,11 @@ final class HideAccountModel: ObservableObject {
         }
         append("Record \(raw.count) bytes.")
 
+        // The core refuses to start until it knows which transport to use. The
+        // binding is what tells it: LocalDevVPN is the on-device loopback tunnel
+        // this tool expects, and the addresses are the ones that tunnel uses.
+        await bindConnection()
+
         do {
             try await Minimuxer.shared().core.start(pairingFile: raw, mountPath: "")
             append("Core started.")
@@ -151,6 +156,26 @@ final class HideAccountModel: ObservableObject {
 
         append("Device not ready.")
         return false
+    }
+
+    /// Tells the core which transport to use.
+    ///
+    /// Without this the core answers `connectionModeNotConfigured` and refuses to
+    /// start, which is what "Device not ready" was hiding.
+    private func bindConnection() async {
+        let binding = ConnectionConfigBinding(
+            setTunnelIfaceIp: { _ in },
+            setTunnelPeerIp: { _ in },
+            setTunnelPeerSubnetMask: { _ in },
+            setTunnelPeerReachable: { _ in },
+            setTunnelIfaceSubnetMask: { _ in },
+            getRemoteServerIp: { "" },
+            setRemoteReachable: { _ in },
+            getOverrideTunnelPeerIp: { "" },
+            setOverrideTunnelPeerReachable: { _ in },
+            getConnectionMode: { .localVPN }
+        )
+        await Minimuxer.shared().core.bindConnectionConfig(binding)
     }
 
     /// Runs the self-pairing handshake through the project's own service.
