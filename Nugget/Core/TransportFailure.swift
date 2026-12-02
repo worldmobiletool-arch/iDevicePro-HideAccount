@@ -120,6 +120,21 @@ enum TransportFailure: Error, LocalizedError {
     /// accounting is what has to be compared against what the manifest offered.
     case restoreIncomplete(label: String, raw: String)
 
+    /// The device refused the restore because Find My is still on.
+    ///
+    /// `MBErrorDomain/211` - "Find My iPhone must be disabled before restoring".
+    /// This is the device's own protection, not a fault in the backup: the
+    /// restore daemon will not write system files while the device is still
+    /// linked to an Apple Account, and no option in the Restore message changes
+    /// that (measured: `RestoreSystemFiles` true and false, `DataProtection`
+    /// on and off, `IsFullBackup` on and off - all four answer 211).
+    ///
+    /// It gets its own case rather than falling into `deviceRejected` because
+    /// the operator action is completely different: nothing about the manifest
+    /// or the tunnel is wrong, the account simply has to be signed out first.
+    /// Retrying is pointless and would only spend another attempt.
+    case findMyEnabled(label: String, raw: String)
+
     /// The gateway was never started, so there is no session to retry on.
     case notReady(label: String, raw: String)
 
@@ -132,7 +147,8 @@ enum TransportFailure: Error, LocalizedError {
         case .cancelled(let l), .handshakeSilent(let l, _), .streamStalled(let l, _, _),
              .tunnelCrawl(let l, _, _, _, _, _, _), .channelLost(let l, _),
              .deviceRejected(let l, _), .deviceLocked(let l, _),
-             .restoreIncomplete(let l, _), .notReady(let l, _), .unknown(let l, _):
+             .restoreIncomplete(let l, _), .notReady(let l, _), .unknown(let l, _),
+             .findMyEnabled(let l, _):
             return l
         }
     }
@@ -148,6 +164,11 @@ enum TransportFailure: Error, LocalizedError {
         switch self {
         case .cancelled:
             return .failFast(reason: "stopped by the user — not retrying.")
+
+        // Find My is a device-side policy, not a transport problem: the same
+        // restore answers 211 on every attempt until the account is signed out.
+        case .findMyEnabled:
+            return .failFast(reason: "Find My is still on \u{2014} the device refuses the restore.")
 
         // A handshake stall is NOT a dropped channel: the device accepted the
         // connection and never said a single word.  A fresh RSD tunnel does not
@@ -319,6 +340,15 @@ enum TransportFailure: Error, LocalizedError {
                 + "the 'commit:' / 'delegate errors:' lines and 'device pulled N file(s)' against how "
                 + "many payloads the manifest offered, and check what the filter kept versus drained."
 
+        case .findMyEnabled(let label, let raw):
+            // The operator-facing sentence, not the daemon's.  "MBErrorDomain/211"
+            // tells a user nothing; what they need is which switch to turn off and
+            // why the tool cannot do it for them.
+            return "\(label) was refused by the device: Find My is still on. "
+                + "Turn it off in Settings \u{2192} [your name] \u{2192} Find My \u{2192} Find My iPhone, "
+                + "then run again. The device will not accept a restore while it is "
+                + "linked to an Apple Account. (\(raw))"
+
         case .notReady(let label, let raw):
             return "\(label) could not run: the device gateway is not ready (\(raw))"
 
@@ -360,6 +390,17 @@ enum TransportFailureClassifier {
     static let deviceLockedLiterals: [String] = [
         "mberrordomain/208",
         "device locked",
+    ]
+
+    /// "Find My is still on, so the device will not restore."
+    ///
+    /// `MBErrorDomain/211` and its description.  Checked BEFORE the generic
+    /// rejection literals: the daemon's text also contains "restore", and the
+    /// operator action here is the opposite of "look at the manifest".
+    static let findMyLiterals: [String] = [
+        "mberrordomain/211",
+        "find my iphone must be disabled",
+        "find my must be disabled",
     ]
 
     /// "The device understood and said no."
@@ -410,6 +451,11 @@ enum TransportFailureClassifier {
         }
         if deviceLockedLiterals.contains(where: { lower.contains($0) }) {
             return .deviceLocked(label: label, raw: raw)
+        }
+        // Before the rejection literals: the 211 text also mentions the restore,
+        // and this one has a different fix.
+        if findMyLiterals.contains(where: { lower.contains($0) }) {
+            return .findMyEnabled(label: label, raw: raw)
         }
         if deviceRejectionLiterals.contains(where: { lower.contains($0) }) {
             return .deviceRejected(label: label, raw: raw)
