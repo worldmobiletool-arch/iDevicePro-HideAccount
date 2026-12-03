@@ -21,26 +21,68 @@ struct FixFMIView: View {
     @StateObject private var model = FixFMIModel()
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 10) {
-                header
-                deviceCard
-                identifierCard
-                logCard
-                actionButton
-                if let notice = model.notice {
-                    noticeCard(notice)
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 10) {
+                    header
+                    deviceCard
+                    identifierCard
+                    logCard
+                    actionButton
+                    if let notice = model.notice {
+                        noticeCard(notice)
+                    }
+                    filesButton
+                    footer
                 }
-                footer
+                .padding(.horizontal, 14)
+                .padding(.top, 4)
+                .padding(.bottom, 20)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 4)
-            .padding(.bottom, 20)
+            .background(Color.black.ignoresSafeArea())
+            .navigationDestination(for: String.self) { _ in
+                FilesView()
+            }
         }
-        .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .task { await model.refresh() }
     }
+
+    // MARK: - Files
+
+    /// The entry point to the container browser.
+    ///
+    /// The reference reaches its `FilesVC` from the same screen; this is the
+    /// same door, as a row under the Start button.
+    private var filesButton: some View {
+        NavigationLink(value: filesRoute()) {
+            HStack(spacing: 10) {
+                Image(systemName: "folder")
+                Text(filesTitle())
+                    .font(.headline)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .padding(.horizontal, 16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(cardBackground)
+        .foregroundStyle(Color(red: 0.16, green: 0.55, blue: 1.0))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    @inline(never)
+    @_optimize(none)
+    private func filesTitle() -> String { "Files" }
+
+    @inline(never)
+    @_optimize(none)
+    private func filesRoute() -> String { "files" }
 
     // MARK: - Header
 
