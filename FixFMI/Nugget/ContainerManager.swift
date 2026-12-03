@@ -18,30 +18,35 @@ import Foundation
 ///     container_query_set_group_identifiers(query, xpc_string)
 ///     container_query_operation_set_flags(query, 0x8100000000)
 ///     container_query_operation_set_part(query, 0)
-///     container_query_get_single_result(query)   -> borrowed
-///     container_object_copy(borrowed)            -> object   (owned)
+///     container_query_get_single_result(query)   -> object
 ///     container_object_get_path(object)          -> path
-///     container_copy_sandbox_token(object)       -> char*    (malloc'd)
-///     container_object_sandbox_extension_activate(object, false)
-///     container_object_free(object)              -> revokes the extension
+///     container_copy_sandbox_token(object)       -> char*  (malloc'd)
+///     sandbox_extension_consume(token)           -> handle
+///     free(token)
 ///
-/// ## The four things the earlier versions got wrong
+/// ## What the earlier versions got wrong
 ///
-/// All four are stated in the published class-13 PoC
-/// (`0xjohnnydev/MobileHouseArrest-PoC`), which is the only public description
-/// of this request that spells out its constants and its ownership rules:
+/// Every constant and every ownership rule below is measured against the
+/// reference binary (`FixFMI`, `com.kamui.escape`) and the published class-13
+/// PoC (`0xjohnnydev/MobileHouseArrest-PoC`):
 ///
-///   1. `container_query_get_single_result` returns a **borrowed** object.  It
-///      has to be copied with `container_object_copy` before use; the borrowed
-///      handle is owned by the query and dies with it.
-///   2. `container_copy_sandbox_token` returns a **malloc'd C string**, not an
+///   1. `container_query_set_group_identifiers` takes a **single xpc string**,
+///      not an array.  The name says "identifiers" plural but the argument is
+///      one object; an array matches nothing.
+///   2. The flags for class 13 are `0x8100000000`.  `0x900000000` is the
+///      class-2 app-data mask, and a wrong mask resolves no result at all -
+///      which reads exactly like "no such container".
+///   3. The part is `0` for the whole container and `3` for `Library/Caches`.
+///      The state file is at `Library/Preferences`, inside the whole container.
+///   4. `container_copy_sandbox_token` returns a **malloc'd C string**, not an
 ///      xpc object.  Releasing it with `xpc_release` corrupts the heap, which is
-///      why the token came back nil on the run that reported it.
-///   3. The extension is activated with
-///      `container_object_sandbox_extension_activate(object, false)`, not by
-///      feeding the token to `sandbox_extension_consume`.
-///   4. `container_object_free` revokes the extension, so it is called after the
-///      work is done - not before.
+///      why an earlier build saw the token come back nil.
+///   5. The extension is activated by feeding that string to
+///      `sandbox_extension_consume`.  The reference does not link
+///      `container_object_copy`, `container_object_free` or
+///      `container_object_sandbox_extension_activate` at all, so neither does
+///      this: the object is borrowed from the query and the extension lives for
+///      the life of the process.
 struct ContainerManager {
 
     // MARK: - Types
@@ -130,9 +135,9 @@ struct ContainerManager {
 
     /// One container, by class and identifier.
     ///
-    /// The returned `Resolved` carries the object handle, because the extension
-    /// stays valid only while that object is alive.  The caller frees it when the
-    /// work is done, which is what revokes the extension.
+    /// The returned `Resolved` carries the object handle for diagnostics only:
+    /// the extension is not revoked by freeing it, because the reference does
+    /// not free it either and the extension outlives the call.
     func resolve(identifier: String, containerClass: ContainerAccess.ContainerClass) throws -> ContainerAccess.Resolved {
         guard let query = queryCreate() else {
             throw ContainerAccess.AccessError.queryFailed("container_query_create returned nil")

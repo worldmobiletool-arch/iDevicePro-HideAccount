@@ -142,9 +142,9 @@ enum FindMyFix {
 
         log("fmipActive: \(describe(previous)) \u{2192} false")
 
-        // The extension is revoked here, once the write is done.  Releasing the
-        // container object is what revokes it, so this has to come after the
-        // write and not before.
+        // Nothing to revoke: the extension lives for the life of the process,
+        // which is what the reference does too.  The call is kept so the release
+        // point is stated rather than implied.
         ContainerAccess.release(container)
 
         log("Done.")

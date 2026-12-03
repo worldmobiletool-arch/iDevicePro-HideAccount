@@ -170,6 +170,33 @@ FIX_PLIST="build/fixfmi-payload/Payload/${FIX_APP_NAME}.app/Info.plist"
   || /usr/libexec/PlistBuddy -c "Add :CFBundleName string 'iDevicePro Hidden Account'" "$FIX_PLIST"
 echo "named: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$FIX_PLIST")"
 
+# Point iOS at the icon set.
+#
+# Xcode drops CFBundleIconFiles / CFBundleIcons from a target that has no asset
+# catalog, so the built plist carried none of them and the app installed with a
+# blank icon even though every PNG was in the bundle.  The keys are written here,
+# on the packaged copy, where nothing overwrites them again.
+/usr/libexec/PlistBuddy -c "Delete :CFBundleIconFiles" "$FIX_PLIST" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :CFBundleIconFiles array" "$FIX_PLIST"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIconFiles:0 string AppIcon60x60" "$FIX_PLIST"
+
+/usr/libexec/PlistBuddy -c "Delete :CFBundleIcons" "$FIX_PLIST" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :CFBundleIcons dict" "$FIX_PLIST"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundlePrimaryIcon dict" "$FIX_PLIST"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles array" "$FIX_PLIST"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles:0 string AppIcon60x60" "$FIX_PLIST"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName string AppIcon" "$FIX_PLIST"
+
+/usr/libexec/PlistBuddy -c "Delete :CFBundleIcons~ipad" "$FIX_PLIST" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad dict" "$FIX_PLIST"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon dict" "$FIX_PLIST"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles array" "$FIX_PLIST"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles:0 string AppIcon60x60" "$FIX_PLIST"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles:1 string AppIcon76x76" "$FIX_PLIST"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconName string AppIcon" "$FIX_PLIST"
+
+echo "icons: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFiles:0' "$FIX_PLIST")"
+
 # Strip the symbol table out of the copy being packaged, not out of DerivedData.
 if [ -f "build/fixfmi-payload/Payload/${FIX_APP_NAME}.app/${FIX_APP_NAME}" ]; then
   before="$(stat -f%z "build/fixfmi-payload/Payload/${FIX_APP_NAME}.app/${FIX_APP_NAME}")"

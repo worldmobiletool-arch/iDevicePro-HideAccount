@@ -47,12 +47,13 @@ enum ContainerAccess {
         case systemGroupFallback = 12
         case systemGroup = 13
 
-        /// Whether this class is named by group identifiers or by a bundle id.
+        /// Whether this class is named through the group setter or the plain one.
         ///
-        /// The two are different setters on the query, and passing the wrong
-        /// shape is silent: the query matches nothing and every class answers
-        /// "no container was found".  A group container is named by an array of
-        /// group identifiers; an app container by its bundle identifier.
+        /// Both setters take a single xpc string; they differ in which field of
+        /// the query the string lands in.  A group container is named through
+        /// `container_query_set_group_identifiers`, an app container through
+        /// `container_query_set_identifiers`, and using the wrong one matches
+        /// nothing - which reads exactly like "no such container".
         var isGroup: Bool {
             switch self {
             case .appData: return false
@@ -123,11 +124,11 @@ enum ContainerAccess {
         let containerClass: ContainerClass
         /// True when the sandbox extension was activated, i.e. the path is writable.
         let extended: Bool
-        /// The container object the extension belongs to.
+        /// The container object the query returned.
         ///
-        /// The extension stays valid only while this object is alive, so the
-        /// caller has to keep it until the work is done and then release it -
-        /// which is what revokes the extension.
+        /// Kept for diagnostics only.  The reference never frees it, and the
+        /// sandbox extension it produced outlives the call, so nothing here
+        /// depends on the handle staying alive.
         let handle: UnsafeMutableRawPointer?
     }
 
@@ -158,12 +159,13 @@ enum ContainerAccess {
         throw AccessError.noContainer(identifier + " [" + failures.joined(separator: "; ") + "]")
     }
 
-    /// Release a resolved container, revoking its sandbox extension.
+    /// Release a resolved container.
     ///
-    /// Called once the work is done.  A container that is never released keeps
-    /// its extension for the life of the process, which is harmless but untidy.
+    /// A no-op, and deliberately so: the reference does not free the container
+    /// object either, and the sandbox extension it produced stays valid for the
+    /// life of the process.  The call site exists so a future version that does
+    /// need to revoke the extension has one place to do it.
     static func release(_ resolved: Resolved) {
-        guard let handle = resolved.handle else { return }
         guard let mcm = try? ContainerManager() else { return }
         mcm.release(resolved)
     }
