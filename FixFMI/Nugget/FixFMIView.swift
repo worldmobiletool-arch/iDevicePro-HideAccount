@@ -9,8 +9,9 @@ import UIKit
 /// The one screen.
 ///
 /// Layout follows the tool's job: the device it is about to change, the
-/// identifier the panel knows it by, the log of what it did, and the button that
-/// starts it.  Nothing else.
+/// identifier the operator knows it by, the log of what it did, and the button
+/// that starts it.  Nothing else - there is no registration card, because this
+/// build has no registration step.
 ///
 /// The whole screen scrolls as one column, so a long log never pushes the button
 /// off the bottom and a short one never leaves a gap: the log has a fixed
@@ -108,19 +109,8 @@ struct FixFMIView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .textSelection(.enabled)
 
-            HStack(spacing: 8) {
-                smallButton("Copy UUID") {
-                    UIPasteboard.general.string = model.identifier
-                }
-                smallButton("Check Again") {
-                    Task { await model.checkRegistration() }
-                }
-            }
-
-            if let registration = model.registration {
-                statusLine(registration)
-            } else if model.checking {
-                statusLine(.networkError(""))
+            smallButton("Copy UUID") {
+                UIPasteboard.general.string = model.identifier
             }
         }
         .padding(14)
@@ -138,35 +128,6 @@ struct FixFMIView: View {
         .buttonStyle(.plain)
         .background(Color(red: 0.17, green: 0.17, blue: 0.18))
         .foregroundStyle(Color(red: 0.16, green: 0.55, blue: 1.0))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private func statusLine(_ registration: DeviceRegistration.Result) -> some View {
-        let (text, colour): (String, Color) = {
-            if model.checking { return ("Checking registration\u{2026}", .orange) }
-            switch registration {
-            case .authorized:
-                return (registration.status, .green)
-            case .unauthorized:
-                return (registration.status, .red)
-            case .networkError:
-                return (registration.status, .orange)
-            }
-        }()
-
-        return HStack(spacing: 8) {
-            Circle()
-                .fill(colour)
-                .frame(width: 7, height: 7)
-            Text(text)
-                .font(.footnote)
-                .foregroundStyle(colour)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(colour.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
@@ -201,8 +162,7 @@ struct FixFMIView: View {
             // lines, a full run's worth), 190pt is what it asks for on a phone
             // that has the room, and 190pt is also the ceiling so a long run
             // scrolls inside the card instead of pushing the Start button under
-            // the home indicator.  A fixed 150 was the earlier shape and it left
-            // a visible gap on a large screen.
+            // the home indicator.
             .frame(minHeight: 150, idealHeight: 190, maxHeight: 190)
         }
         .padding(14)

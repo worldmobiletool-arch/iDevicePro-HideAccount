@@ -117,7 +117,16 @@ enum FindMyFix {
                                                     part: .whole,
                                                     allowGeodFallback: true)
         } catch {
-            throw FixError.noContainer(error.localizedDescription)
+            // The reference's fourth strategy: reach the same directory through
+            // the app's own group container, with Library swapped for a symlink.
+            // It needs an app-group entitlement, and it keeps the swap in place
+            // for the whole write, so the work moves inside it.
+            log("Trying the app group route\u{2026}")
+            do {
+                return try runViaSymlink(log: log)
+            } catch {
+                throw FixError.noContainer(error.localizedDescription)
+            }
         }
         log("Container: \(container.path) (class \(container.containerClass.rawValue), \(container.route))")
 
@@ -161,6 +170,49 @@ enum FindMyFix {
                        previousValue: previous,
                        existed: existed,
                        path: fileURL.path)
+    }
+
+    // MARK: - The app group route
+
+    /// The same five steps, run with the target reached through a symlink.
+    ///
+    /// This is the reference's `class7-symlink` strategy.  The swap has to stay
+    /// in place for the whole read-modify-write, so the work happens inside
+    /// `withSymlinkedLibrary` rather than after it.
+    private static func runViaSymlink(log: @escaping (String) -> Void) throws -> Outcome {
+        try ContainerAccess.withSymlinkedLibrary(identifier: group, part: .whole, log: log) { library in
+            let fileURL = URL(fileURLWithPath: library).appendingPathComponent("Preferences/FMIPStateInfo.plist")
+            log("Container: \(library) (class 7, symlink)")
+
+            log("Processing \(relativePath)\u{2026}")
+            let existed = FileManager.default.fileExists(atPath: fileURL.path)
+            let existing = read(fileURL, log: log)
+
+            log("Fixing FMI\u{2026}")
+            var values = existing ?? [:]
+            let previous = values[activeKey()]
+            values[activeKey()] = inactiveValue()
+
+            guard let payload = try? PropertyListSerialization.data(
+                fromPropertyList: values, format: .binary, options: 0) else {
+                throw FixError.writeFailed("the dictionary could not be serialized")
+            }
+
+            do {
+                try payload.write(to: fileURL, options: .atomic)
+            } catch {
+                throw FixError.writeFailed(error.localizedDescription)
+            }
+
+            log("fmipActive: \(describe(previous)) \u{2192} false")
+            if existed { log("Exist") }
+            log("Done")
+
+            return Outcome(existingKeys: existing?.count,
+                           previousValue: previous,
+                           existed: existed,
+                           path: fileURL.path)
+        }
     }
 
     // MARK: - Reading

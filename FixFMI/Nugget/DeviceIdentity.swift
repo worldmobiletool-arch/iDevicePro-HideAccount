@@ -4,22 +4,19 @@
 // ============================================================
 
 import Foundation
-import CryptoKit
 
-/// Reads the device identifier the panel licenses.
+/// The device identifier shown on screen.
 ///
-/// ## Why not a UUID this app invents
+/// ## No licence check
 ///
-/// The reference keeps a UUID in the keychain and sends it as `sn`.  That works
-/// for the reference because its own panel was seeded with that UUID.  This
-/// panel is seeded with the device's **real** identifiers, so a generated UUID
-/// answers UNAUTHORIZED - measured:
+/// This build has no registration step.  The reference (`FixFMI`,
+/// `com.kamui.escape`) gates its run behind a panel check; this one does not -
+/// the Start button is live as soon as the screen appears, and the run either
+/// reaches the container or it does not, with the log saying which.
 ///
-///     ?sn=00008110-000C74C60E11801E  -> AUTHORIZED   (real UDID)
-///     ?sn=P12X2H93JG                 -> AUTHORIZED   (real serial)
-///     ?sn=<any random UUID>          -> UNAUTHORIZED
-///
-/// So the identifier has to be read off the device.
+/// The identifier is still read and shown, because an operator needs to know
+/// which device they are about to change, and because it is the value the panel
+/// would key on if a check were ever put back.
 ///
 /// ## Where it comes from
 ///
@@ -44,10 +41,6 @@ enum DeviceIdentity {
     // MARK: - Keys
 
     /// The MobileGestalt keys this reads, in the order it tries them.
-    ///
-    /// The UDID first because the panel's own records are keyed by it, the
-    /// serial second because the panel accepts it too and it is the value the
-    /// reference's own log calls "Unique ID".
     static let keys = ["UniqueDeviceID", "SerialNumber"]
 
     /// `base64(md5("MGCopyAnswer" + key))[:22]`.

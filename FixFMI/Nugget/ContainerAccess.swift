@@ -39,13 +39,12 @@ import Foundation
 ///   4. `class7-symlink` - class 7 (the app's own group container) with
 ///      `Library` swapped for a symlink to the target.  This one needs the
 ///      `com.apple.security.application-groups` entitlement, which is why the
-///      reference checks for it and logs
-///      "no app group; class7 path unavailable, class13/class12 fallbacks only"
-///      when it is missing.
+///      reference reads that entitlement out of its own signature at runtime
+///      and logs "no app group; class7 path unavailable, class13/class12
+///      fallbacks only" when it is missing.
 ///
-/// Strategies 1-3 are implemented here.  Strategy 4 is not: it rewrites the
-/// app's own container on disk, and this app has no app-group entitlement to
-/// make it work - the reference's own log line says the same thing.
+/// All four are implemented.  The fourth lives in `Class7Symlink`, because it
+/// rewrites the app's own container on disk and that deserves its own file.
 enum ContainerAccess {
 
     // MARK: - MCM classes
@@ -213,6 +212,15 @@ enum ContainerAccess {
             }
         }
 
+        // 4. class7-symlink is not a resolve: it is a swap that has to stay in
+        //    place while the caller works, so it cannot hand back a path and
+        //    return.  It is `withSymlinkedLibrary` below, and the caller that
+        //    needs it uses that instead of this.
+        if !AppGroup.isAvailable {
+            failures.append("class7-symlink: no app group; class7 path unavailable, "
+                            + "class13/class12 fallbacks only")
+        }
+
         throw AccessError.noContainer(identifier + " [" + failures.joined(separator: "; ") + "]")
     }
 
@@ -222,6 +230,36 @@ enum ContainerAccess {
     /// resolve the part itself; the values below are the ones its own part table
     /// carries.  `0` is the whole container, which is what the state file needs.
     private static let traversalDomains: [UInt64] = [0]
+
+    // MARK: - class7-symlink
+
+    /// Run `body` with the target's `Library` reachable through the app's own
+    /// group container.
+    ///
+    /// This is the reference's fourth strategy, and it is deliberately **not**
+    /// part of `resolve`: the swap has to stay in place while the caller works,
+    /// so it cannot hand back a path and return.  The caller passes the work in
+    /// and gets its result out; `Class7Symlink` puts the container back either
+    /// way.
+    ///
+    /// - Parameters:
+    ///   - identifier: the system group to reach, e.g.
+    ///     `systemgroup.com.apple.icloud.findmydevice.managed`.
+    ///   - part: which part of that group's `Library` the body needs.
+    ///   - log: receives one short line per step.
+    ///   - body: the work, given the path that resolves to the target.
+    static func withSymlinkedLibrary<T>(identifier: String,
+                                        part: ContainerPart,
+                                        log: @escaping (String) -> Void,
+                                        _ body: (String) throws -> T) throws -> T {
+        let targetLibrary = "/private/var/containers/Shared/SystemGroup/"
+            + identifier + "/Library"
+
+        return try Class7Symlink.withLibrary(pointingAt: targetLibrary, log: log) { library in
+            let path = part == .caches ? library + "/Caches" : library
+            return try body(path)
+        }
+    }
 
     /// Release a resolved container, revoking its sandbox extension.
     ///

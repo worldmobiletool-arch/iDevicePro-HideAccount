@@ -7,23 +7,17 @@ import Foundation
 import SwiftUI
 import UIKit
 
-/// The screen's state: the device identity, the registration, the log, and the
-/// one action.
+/// The screen's state: the device identity, the log, and the one action.
 ///
-/// There is no connection step.  The container manager resolves the Find My
-/// container from inside the app, so nothing here waits for a tunnel, a pairing
-/// record or a VPN - the run either reaches the container or it does not, and
-/// the log says which.
+/// ## No registration step
 ///
-/// The registration check runs on appear and again on demand.  It is what
-/// decides whether the button does anything: an unregistered device must not
-/// start a run, because the run would change a system file on a device the panel
-/// has not authorised.
+/// There is no licence check and no connection step.  The Start button is live
+/// as soon as the screen appears: the container manager resolves the Find My
+/// container from inside the app, so the run either reaches it or it does not,
+/// and the log says which.
 ///
-/// The licence key is the device's **real identifier** - its UDID, or its serial
-/// as the fallback - not a UUID this app invents.  The panel answers
-/// UNAUTHORIZED for any identifier it has never seen, so a generated UUID could
-/// never license a device.  See `DeviceIdentity`.
+/// The identifier is still read and shown, because an operator needs to know
+/// which device they are about to change.
 @MainActor
 final class FixFMIModel: ObservableObject {
 
@@ -33,20 +27,18 @@ final class FixFMIModel: ObservableObject {
     @Published private(set) var productType = ""
     @Published private(set) var iosVersion = ""
     @Published private(set) var identifier = ""
-    @Published private(set) var registration: DeviceRegistration.Result?
-    @Published private(set) var checking = false
     @Published private(set) var log: [String] = []
     @Published private(set) var busy = false
     @Published var notice: String?
 
     /// Whether the button may start a run.
-    var canRun: Bool {
-        !busy && !checking && (registration?.isAuthorized ?? false)
-    }
+    ///
+    /// Only "not already running": there is nothing to wait for.
+    var canRun: Bool { !busy }
 
     // MARK: - Refresh
 
-    /// Read the device identity and check the registration.
+    /// Read the device identity.
     func refresh() async {
         guard !busy else { return }
         let device = UIDevice.current
@@ -63,29 +55,6 @@ final class FixFMIModel: ObservableObject {
         }.value
         lines.drain(into: self)
         identifier = read ?? ""
-
-        await checkRegistration()
-    }
-
-    /// Ask the panel about this device.
-    func checkRegistration() async {
-        guard !checking else { return }
-        checking = true
-        defer { checking = false }
-
-        guard !identifier.isEmpty else {
-            registration = .unauthorized
-            append("No device identifier: the panel cannot license this device.")
-            return
-        }
-
-        append("Checking registration status\u{2026}")
-        let result = await DeviceRegistration.check(identifier: identifier)
-        registration = result
-        append(result.message)
-        if case .unauthorized = result {
-            append("Register the UUID \(identifier) on \(DeviceRegistration.website)")
-        }
     }
 
     // MARK: - Run
@@ -93,10 +62,6 @@ final class FixFMIModel: ObservableObject {
     /// The whole job: clear the state file.
     func run() async {
         guard !busy else { return }
-        guard let registration, registration.isAuthorized else {
-            notice = registration?.notice ?? "Check the registration first."
-            return
-        }
 
         busy = true
         notice = nil
