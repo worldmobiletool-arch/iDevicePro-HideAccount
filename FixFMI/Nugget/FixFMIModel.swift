@@ -52,6 +52,7 @@ final class FixFMIModel: ObservableObject {
         model = device.model
         productType = hardwareIdentifier()
         iosVersion = device.systemVersion
+
         // The read touches the container manager and the filesystem, so it runs
         // off the main actor: a blocking call here would freeze the screen
         // before the first frame is drawn.
@@ -61,6 +62,7 @@ final class FixFMIModel: ObservableObject {
         }.value
         lines.drain(into: self)
         serial = read ?? ""
+
         await checkRegistration()
     }
 
@@ -110,6 +112,7 @@ final class FixFMIModel: ObservableObject {
                 try FindMyFix.run { line in lines.append(line) }
             }.value
             lines.drain(into: self)
+
             let keys = outcome.existingKeys.map { "\($0)" } ?? "none readable"
             append("Hide Account Successfully! (\(keys) key(s) preserved)")
             notice = "Done.\nThe device's Find My state is cleared. "

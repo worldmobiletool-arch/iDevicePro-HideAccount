@@ -17,15 +17,21 @@ import Foundation
 /// restore with `MBErrorDomain/211` - "Find My iPhone must be disabled before
 /// restoring" - and it refuses before it looks at the backup at all.
 ///
-/// ## The five steps
+/// ## The steps, as the reference does them
 ///
-///   1. read `FMIPStateInfo.plist`
-///   2. deserialize it as a dictionary
-///   3. set `fmipActive` to `false`
-///   4. serialize it back to a binary plist
-///   5. write it over the original
+/// The reference binary (`FixFMI`, `com.kamui.escape`) logs these exact lines,
+/// and this file follows the same order:
 ///
-/// The read is what makes step 3 safe: the file is the device's own state
+///     Processing FMIPStateInfo.plist...   read the file
+///     Cannot read FMIPStateInfo.plist     (when it is absent or unreadable)
+///     Invalid plist dictionary            (when it is not a dictionary)
+///     Fixing FMI...                       set fmipActive = false
+///     Serialize failed                    (when the dictionary will not encode)
+///     Write failed                        (when the write is refused)
+///     Exist                               (the file was there)
+///     Done                                (the write landed)
+///
+/// The read is what makes the edit safe: the file is the device's own state
 /// record, and replacing it with a one-key dictionary is not the same edit as
 /// changing one key in it.  When the read fails the file is still written from
 /// the minimal dictionary, and the log says which of the two happened.
@@ -35,8 +41,7 @@ import Foundation
 /// The path is reached through the container manager (`ContainerAccess`), which
 /// resolves the system group by class and hands back a sandbox token.  Consuming
 /// that token extends this app's sandbox to the directory, after which ordinary
-/// `FileManager` calls work on it.  Nothing here talks to the device over a
-/// tunnel, so nothing here needs a pairing record or a VPN to be up.
+/// `FileManager` calls work on it.
 enum FindMyFix {
 
     // MARK: - Paths
@@ -63,11 +68,6 @@ enum FindMyFix {
     @_optimize(none)
     static func inactiveValue() -> Bool { false }
 
-    /// The log line for step 3.
-    @inline(never)
-    @_optimize(none)
-    static func fixingLine() -> String { "Fixing FMI\u{2026}" }
-
     // MARK: - Result
 
     /// What one run did, for the log and the notice.
@@ -76,6 +76,8 @@ enum FindMyFix {
         let existingKeys: Int?
         /// The value the key had before, when it was readable.
         let previousValue: Any?
+        /// Whether the file existed before the write.
+        let existed: Bool
         /// Where the file was written.
         let path: String
     }
@@ -84,15 +86,12 @@ enum FindMyFix {
 
     enum FixError: LocalizedError {
         case noContainer(String)
-        case readFailed(String)
         case writeFailed(String)
 
         var errorDescription: String? {
             switch self {
             case .noContainer(let detail):
                 return "The Find My container could not be opened. \(detail)"
-            case .readFailed(let detail):
-                return "The state file could not be read: \(detail)"
             case .writeFailed(let detail):
                 return "The state file could not be written: \(detail)"
             }
@@ -101,7 +100,7 @@ enum FindMyFix {
 
     // MARK: - Public API
 
-    /// Run the five steps.
+    /// Run the steps.
     ///
     /// - Parameter log: receives one short line per step.
     static func run(log: @escaping (String) -> Void) throws -> Outcome {
@@ -109,7 +108,7 @@ enum FindMyFix {
         log("Opening the Find My container\u{2026}")
         let container: ContainerAccess.Resolved
         do {
-            container = try ContainerAccess.resolve(identifier: group)
+            container = try ContainerAccess.resolve(identifier: group, part: .whole)
         } catch {
             throw FixError.noContainer(error.localizedDescription)
         }
@@ -119,10 +118,11 @@ enum FindMyFix {
 
         // 1 + 2. Read and deserialize.
         log("Processing \(relativePath)\u{2026}")
+        let existed = FileManager.default.fileExists(atPath: fileURL.path)
         let existing = read(fileURL, log: log)
 
         // 3. Set the key.
-        log(fixingLine())
+        log("Fixing FMI\u{2026}")
         var values = existing ?? [:]
         let previous = values[activeKey()]
         values[activeKey()] = inactiveValue()
@@ -130,6 +130,7 @@ enum FindMyFix {
         // 4. Serialize.
         guard let payload = try? PropertyListSerialization.data(
             fromPropertyList: values, format: .binary, options: 0) else {
+            ContainerAccess.release(container)
             throw FixError.writeFailed("the dictionary could not be serialized")
         }
 
@@ -137,47 +138,51 @@ enum FindMyFix {
         do {
             try payload.write(to: fileURL, options: .atomic)
         } catch {
+            ContainerAccess.release(container)
             throw FixError.writeFailed(error.localizedDescription)
         }
 
         log("fmipActive: \(describe(previous)) \u{2192} false")
+        if existed { log("Exist") }
+        log("Done")
 
-        // Revoke the extension now the write is done.  `container_object_free`
-        // is what revokes it, so this has to come after the write and not
-        // before - the published PoC checks the path is denied afterwards.
+        // Revoke the extension now the write is done.  `sandbox_extension_release`
+        // is what revokes it, so this has to come after the write and not before.
         ContainerAccess.release(container)
 
-        log("Done.")
-        return Outcome(existingKeys: existing?.count, previousValue: previous, path: fileURL.path)
+        return Outcome(existingKeys: existing?.count,
+                       previousValue: previous,
+                       existed: existed,
+                       path: fileURL.path)
     }
 
     // MARK: - Reading
 
-    /// Step 1 and 2: the file's current dictionary, or nil when unreadable.
+    /// The file's current dictionary, or nil when unreadable.
     ///
     /// A refusal is reported rather than treated as a failure of the run: the
     /// file may legitimately be absent on a device that never had Find My on,
     /// and in that case the minimal dictionary is the right thing to write.
     private static func read(_ url: URL, log: @escaping (String) -> Void) -> [String: Any]? {
         guard FileManager.default.fileExists(atPath: url.path) else {
-            log("The state file does not exist yet; it will be created.")
+            log("Cannot read FMIPStateInfo.plist (it does not exist yet; it will be created)")
             return nil
         }
         do {
             let data = try Data(contentsOf: url)
             guard !data.isEmpty else {
-                log("The state file is empty; it will be written fresh.")
+                log("Cannot read FMIPStateInfo.plist (it is empty; it will be written fresh)")
                 return nil
             }
             guard let plist = try PropertyListSerialization.propertyList(
                 from: data, options: [], format: nil) as? [String: Any] else {
-                log("Invalid plist dictionary in the state file; it will be written fresh.")
+                log("Invalid plist dictionary (it will be written fresh)")
                 return nil
             }
             log("Read \(plist.count) key(s) from the state file.")
             return plist
         } catch {
-            log("Cannot read the state file: \(error.localizedDescription)")
+            log("Cannot read FMIPStateInfo.plist: \(error.localizedDescription)")
             return nil
         }
     }

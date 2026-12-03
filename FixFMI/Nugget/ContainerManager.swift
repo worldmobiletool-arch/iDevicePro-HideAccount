@@ -7,60 +7,61 @@ import Foundation
 
 /// The `libsystem_containermanager` calls, resolved at runtime.
 ///
-/// The library is private: it has no headers an app can compile against, so
-/// every entry point is looked up with `dlsym` and called through a function
-/// pointer whose signature is written out here.
+/// ## Where this comes from
 ///
-/// ## The call sequence
+/// Every symbol, every constant and every ownership rule below is taken from the
+/// reference binary (`FixFMI`, `com.kamui.escape`, `BQTool`), read out of its
+/// `__cstring` section.  The reference links exactly these twenty-one entry
+/// points and no others:
 ///
-///     container_query_create()
-///     container_query_set_class(query, 13)
-///     container_query_set_group_identifiers(query, xpc_string)
-///     container_query_operation_set_flags(query, 0x8100000000)
-///     container_query_operation_set_part(query, 0)
-///     container_query_get_single_result(query)   -> borrowed
-///     container_object_copy(borrowed)            -> object   (owned)
-///     container_object_get_path(object)          -> path
-///     container_copy_sandbox_token(object)       -> char*    (malloc'd)
-///     container_object_sandbox_extension_activate(object, false)
+///     container_query_create
+///     container_query_set_class
+///     container_query_set_identifiers
+///     container_query_set_group_identifiers
+///     container_query_operation_set_flags      (alias: container_query_set_flags)
+///     container_query_operation_set_part       (alias: container_query_set_part)
+///     container_query_operation_set_part_domain (alias: container_query_set_part_domain)
+///     container_query_get_single_result
+///     container_copy_sandbox_token
+///     container_object_get_path
+///     container_query_free
+///     sandbox_extension_consume
+///     sandbox_extension_release
+///     container_query_get_last_error
+///     container_error_get_message
+///     container_error_get_posix_errno
+///     xpc_string_create
+///     xpc_release
+///
+/// ## What the reference does NOT use
+///
+/// `container_object_copy`, `container_object_free` and
+/// `container_object_sandbox_extension_activate` are **absent** from the
+/// reference binary.  An earlier build of this app used them, following the
+/// published class-13 PoC instead of the reference, and that was a regression:
+/// the reference takes the borrowed result straight from the query, activates
+/// the extension with `sandbox_extension_consume`, and closes it with
+/// `sandbox_extension_release`.
+///
+/// ## The sequence
+///
+///     query = container_query_create()
+///     container_query_set_class(query, cls)
+///     container_query_set_group_identifiers(query, xpc_string(id))
+///     container_query_operation_set_flags(query, flags)
+///     container_query_operation_set_part(query, part)
+///     container_query_operation_set_part_domain(query, domain)   // optional
+///     result = container_query_get_single_result(query)          // borrowed
+///     path   = container_object_get_path(result)
+///     token  = container_copy_sandbox_token(result)              // malloc'd
+///     handle = sandbox_extension_consume(token)
+///     free(token)
+///     container_query_free(query)
 ///     ... work ...
-///     container_object_free(object)              -> revokes the extension
+///     sandbox_extension_release(handle)
 ///
-/// ## Why the copy, and why the activate call
-///
-/// The published class-13 PoC (`0xjohnnydev/MobileHouseArrest-PoC`, `poc.m`,
-/// `run_mobilegestalt_class13_poc`) is the reference for this request, and it
-/// does three things this file used to get wrong:
-///
-///   1. `container_query_get_single_result` returns a **borrowed** object that
-///      dies with the query.  The PoC copies it with `container_object_copy`
-///      before touching it, and every later call - path, token, activate, free -
-///      goes through the copy.
-///   2. The extension is activated with
-///      `container_object_sandbox_extension_activate(object, false)`, not by
-///      feeding the token to `sandbox_extension_consume`.  The PoC frees the
-///      token immediately after checking it is non-empty and never consumes it.
-///   3. `container_object_free` is what revokes the extension, so it is called
-///      after the work is done - not before, and not never.
-///
-/// `sandbox_extension_consume` is kept as a second route: it is the generic
-/// libsystem_sandbox entry point and some builds answer it when the MCM-native
-/// call does not.  It is only tried when the native call fails, and the log says
-/// which one worked.
-///
-/// ## The constants
-///
-///   * `container_query_set_group_identifiers` takes a **single xpc string**,
-///     not an array.  The name says "identifiers" plural but the argument is one
-///     object; an array matches nothing.
-///   * The flags for class 13 are `0x8100000000`.  `0x900000000` is the class-2
-///     app-data mask, and a wrong mask resolves no result at all - which reads
-///     exactly like "no such container".
-///   * The part is `0` for the whole container and `3` for `Library/Caches`.
-///     The state file is at `Library/Preferences`, inside the whole container.
-///   * `container_copy_sandbox_token` returns a **malloc'd C string**, not an
-///     xpc object.  Releasing it with `xpc_release` corrupts the heap, which is
-///     why an earlier build saw the token come back nil.
+/// The extension is process-global once consumed, so freeing the query does not
+/// revoke it - `sandbox_extension_release` is what closes it.
 struct ContainerManager {
 
     // MARK: - Types
@@ -71,17 +72,16 @@ struct ContainerManager {
     private typealias QuerySetGroupIdentifiers = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void
     private typealias QuerySetFlags = @convention(c) (UnsafeMutableRawPointer?, UInt64) -> Void
     private typealias QuerySetPart = @convention(c) (UnsafeMutableRawPointer?, UInt64) -> Void
+    private typealias QuerySetPartDomain = @convention(c) (UnsafeMutableRawPointer?, UInt64) -> Void
     private typealias QueryGetSingleResult = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
     private typealias QueryFree = @convention(c) (UnsafeMutableRawPointer?) -> Void
     private typealias QueryGetLastError = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
     private typealias ErrorGetMessage = @convention(c) (UnsafeMutableRawPointer?) -> UnsafePointer<CChar>?
     private typealias ErrorGetPosix = @convention(c) (UnsafeMutableRawPointer?) -> Int32
-    private typealias ObjectCopy = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
-    private typealias ObjectFree = @convention(c) (UnsafeMutableRawPointer?) -> Void
     private typealias ObjectGetPath = @convention(c) (UnsafeMutableRawPointer?) -> UnsafePointer<CChar>?
-    private typealias ObjectActivate = @convention(c) (UnsafeMutableRawPointer?, Bool) -> Bool
     private typealias CopySandboxToken = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>?
     private typealias SandboxConsume = @convention(c) (UnsafePointer<CChar>) -> Int64
+    private typealias SandboxRelease = @convention(c) (Int64) -> Int32
     private typealias XPCStringCreate = @convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
     private typealias XPCRelease = @convention(c) (UnsafeMutableRawPointer?) -> Void
 
@@ -93,17 +93,16 @@ struct ContainerManager {
     private let querySetGroupIdentifiers: QuerySetGroupIdentifiers
     private let querySetFlags: QuerySetFlags
     private let querySetPart: QuerySetPart
+    private let querySetPartDomain: QuerySetPartDomain?
     private let queryGetSingleResult: QueryGetSingleResult
     private let queryFree: QueryFree
     private let queryGetLastError: QueryGetLastError?
     private let errorGetMessage: ErrorGetMessage?
     private let errorGetPosix: ErrorGetPosix?
-    private let objectCopy: ObjectCopy
-    private let objectFree: ObjectFree
     private let objectGetPath: ObjectGetPath
-    private let objectActivate: ObjectActivate?
     private let copySandboxToken: CopySandboxToken
     private let sandboxConsume: SandboxConsume
+    private let sandboxRelease: SandboxRelease
     private let xpcStringCreate: XPCStringCreate
     private let xpcRelease: XPCRelease
 
@@ -111,10 +110,11 @@ struct ContainerManager {
 
     /// Load the library and resolve every entry point.
     ///
-    /// The error accessors are optional: they exist to explain a refusal, and a
-    /// build that lacks them should still be able to try the query.  The
-    /// activate call is optional for the same reason - the consume route is
-    /// tried when it is missing.
+    /// The `operation_` names are tried first and the plain aliases second,
+    /// because the reference resolves both and uses whichever the running build
+    /// exports.  The error accessors and the part-domain setter are optional:
+    /// they explain a refusal or widen a query, and a build without them should
+    /// still be able to try.
     init() throws {
         let path = "/usr/lib/system/libsystem_containermanager.dylib"
         guard let handle = dlopen(path, RTLD_NOW) else {
@@ -134,42 +134,59 @@ struct ContainerManager {
             return unsafeBitCast(pointer, to: T.self)
         }
 
+        /// The `operation_` name, or its plain alias.
+        func eitherSymbol<T>(_ primary: String, _ alias: String, as type: T.Type) throws -> T {
+            if let pointer = dlsym(handle, primary) ?? dlsym(handle, alias) {
+                return unsafeBitCast(pointer, to: T.self)
+            }
+            throw ContainerAccess.AccessError.symbolMissing(primary)
+        }
+
         queryCreate = try symbol("container_query_create", as: QueryCreate.self)
         querySetClass = try symbol("container_query_set_class", as: QuerySetClass.self)
         querySetIdentifiers = try symbol("container_query_set_identifiers", as: QuerySetIdentifiers.self)
         querySetGroupIdentifiers = try symbol("container_query_set_group_identifiers", as: QuerySetGroupIdentifiers.self)
-        querySetFlags = try symbol("container_query_operation_set_flags", as: QuerySetFlags.self)
-        querySetPart = try symbol("container_query_operation_set_part", as: QuerySetPart.self)
+        querySetFlags = try eitherSymbol("container_query_operation_set_flags",
+                                         "container_query_set_flags",
+                                         as: QuerySetFlags.self)
+        querySetPart = try eitherSymbol("container_query_operation_set_part",
+                                        "container_query_set_part",
+                                        as: QuerySetPart.self)
         queryGetSingleResult = try symbol("container_query_get_single_result", as: QueryGetSingleResult.self)
         queryFree = try symbol("container_query_free", as: QueryFree.self)
-        objectCopy = try symbol("container_object_copy", as: ObjectCopy.self)
-        objectFree = try symbol("container_object_free", as: ObjectFree.self)
         objectGetPath = try symbol("container_object_get_path", as: ObjectGetPath.self)
         copySandboxToken = try symbol("container_copy_sandbox_token", as: CopySandboxToken.self)
         sandboxConsume = try symbol("sandbox_extension_consume", as: SandboxConsume.self)
+        sandboxRelease = try symbol("sandbox_extension_release", as: SandboxRelease.self)
         xpcStringCreate = try symbol("xpc_string_create", as: XPCStringCreate.self)
         xpcRelease = try symbol("xpc_release", as: XPCRelease.self)
 
-        objectActivate = optionalSymbol("container_object_sandbox_extension_activate", as: ObjectActivate.self)
+        querySetPartDomain = optionalSymbol("container_query_operation_set_part_domain",
+                                            as: QuerySetPartDomain.self)
+            ?? optionalSymbol("container_query_set_part_domain", as: QuerySetPartDomain.self)
         queryGetLastError = optionalSymbol("container_query_get_last_error", as: QueryGetLastError.self)
         errorGetMessage = optionalSymbol("container_error_get_message", as: ErrorGetMessage.self)
         errorGetPosix = optionalSymbol("container_error_get_posix_errno", as: ErrorGetPosix.self)
     }
 
+    /// Whether the part-domain setter exists on this build.
+    var supportsPartDomain: Bool { querySetPartDomain != nil }
+
     // MARK: - Resolve
 
-    /// One container, by class and identifier.
+    /// One container, by class, identifier, part and optional part domain.
     ///
-    /// The returned `Resolved` carries the **owned** object, because the
-    /// extension belongs to it: freeing the object is what revokes the
-    /// extension, so the caller holds it until the work is done.
+    /// The result is **borrowed** from the query and is used directly, exactly
+    /// as the reference does.  The path is copied into a Swift string and the
+    /// token is consumed before the query is freed, so nothing outlives the
+    /// call except the extension itself.
     func resolve(identifier: String,
                  containerClass: ContainerAccess.ContainerClass,
-                 part: ContainerAccess.ContainerPart) throws -> ContainerAccess.Resolved {
+                 part: ContainerAccess.ContainerPart,
+                 partDomain: UInt64? = nil) throws -> ContainerAccess.Resolved {
         guard let query = queryCreate() else {
             throw ContainerAccess.AccessError.queryFailed("container_query_create returned nil")
         }
-        defer { queryFree(query) }
 
         // Class first: the identifier is resolved against the class the query
         // was given, so setting it afterwards matches nothing.
@@ -177,6 +194,7 @@ struct ContainerManager {
 
         let string = identifier.withCString { xpcStringCreate($0) }
         guard let string else {
+            queryFree(query)
             throw ContainerAccess.AccessError.queryFailed("xpc_string_create returned nil")
         }
         defer { xpcRelease(string) }
@@ -191,84 +209,56 @@ struct ContainerManager {
         // result at all, which reads exactly like "no such container".
         querySetFlags(query, containerClass.flags)
         querySetPart(query, part.rawValue)
-
-        guard let borrowed = queryGetSingleResult(query) else {
-            throw ContainerAccess.AccessError.noContainer(identifier + describeLastError(query))
+        if let partDomain, let querySetPartDomain {
+            querySetPartDomain(query, partDomain)
         }
 
-        // The result is borrowed: it dies with the query.  Everything below goes
-        // through the copy, which is also what owns the extension.
-        guard let object = objectCopy(borrowed) else {
-            throw ContainerAccess.AccessError.noContainer(identifier + " (the result could not be copied)")
+        guard let result = queryGetSingleResult(query) else {
+            let detail = describeLastError(query)
+            queryFree(query)
+            throw ContainerAccess.AccessError.noContainer(identifier + detail)
         }
 
-        guard let pathPointer = objectGetPath(object) else {
-            objectFree(object)
+        guard let pathPointer = objectGetPath(result) else {
+            queryFree(query)
             throw ContainerAccess.AccessError.noContainer(identifier + " (no path on the result)")
         }
         let path = Self.normalize(String(cString: pathPointer))
 
-        // The token is a malloc'd C string, not an xpc object.  It is checked
-        // for content and freed with `free` - releasing a C string with
-        // `xpc_release` corrupts the heap, which is why an earlier build saw nil
-        // here.
-        guard let token = copySandboxToken(object) else {
-            objectFree(object)
+        // The token is a malloc'd C string, not an xpc object.  It is handed to
+        // sandbox_extension_consume and then freed with `free` - releasing a C
+        // string with `xpc_release` corrupts the heap.
+        guard let token = copySandboxToken(result) else {
+            queryFree(query)
             throw ContainerAccess.AccessError.tokenFailed("container_copy_sandbox_token returned nil")
         }
-        let tokenIsEmpty = token.pointee == 0
-        var activated = false
-        var route = ""
-        var detail = ""
-
-        if tokenIsEmpty {
-            detail = "the sandbox token was empty"
-        } else {
-            // The MCM-native activation, which is the route the published
-            // class-13 PoC uses and the one `container_object_free` revokes.
-            if let objectActivate {
-                activated = objectActivate(object, false)
-                route = "activate"
-                if !activated {
-                    detail = "container_object_sandbox_extension_activate returned false"
-                }
-            }
-            // The generic libsystem_sandbox call, as a second route.
-            if !activated {
-                let handle = sandboxConsume(UnsafePointer(token))
-                activated = handle > 0
-                route = "consume"
-                if !activated {
-                    let line = "sandbox_extension_consume returned \(handle)"
-                    detail = detail.isEmpty ? line : detail + "; " + line
-                }
-            }
-        }
+        let isEmpty = token.pointee == 0
+        let handle = isEmpty ? -1 : sandboxConsume(UnsafePointer(token))
         free(token)
+        queryFree(query)
 
-        guard activated else {
-            objectFree(object)
-            throw ContainerAccess.AccessError.tokenFailed(detail)
+        guard handle > 0 else {
+            throw ContainerAccess.AccessError.tokenFailed(
+                isEmpty ? "the sandbox token was empty"
+                        : "sandbox_extension_consume returned \(handle)")
         }
 
         return ContainerAccess.Resolved(path: path,
                                         containerClass: containerClass,
                                         part: part,
-                                        extended: true,
-                                        route: route,
-                                        handle: object)
+                                        route: "consume",
+                                        handle: handle)
     }
 
     // MARK: - Release
 
-    /// Free the owned object, which revokes the extension.
+    /// Close the extension.
     ///
-    /// Called once the work is done.  A container that is never released keeps
-    /// its extension for the life of the process, which is harmless but untidy -
-    /// and it leaks the object.
+    /// `sandbox_extension_release` is what revokes it - the reference calls it
+    /// once the work is done, and so does this.
     func release(_ resolved: ContainerAccess.Resolved) {
-        guard let handle = resolved.handle else { return }
-        objectFree(handle)
+        guard resolved.handle > 0 else { return }
+        _ = sandboxRelease(resolved.handle)
     }
 
     // MARK: - Helpers
@@ -276,7 +266,7 @@ struct ContainerManager {
     /// `/var/...` -> `/private/var/...`.
     ///
     /// The container manager answers with whichever form it holds internally,
-    /// and the published PoC normalises before comparing.  On iOS `/var` is a
+    /// and the reference normalises before comparing.  On iOS `/var` is a
     /// symlink to `/private/var`, so both resolve, but a stable form makes the
     /// log readable and the path comparisons honest.
     static func normalize(_ path: String) -> String {
