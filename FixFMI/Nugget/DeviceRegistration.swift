@@ -5,28 +5,37 @@
 
 import Foundation
 
-/// The device's licence check against the panel.
+/// The device identifier the panel licenses.
 ///
-/// ## What the panel keys on
+/// ## What the reference sends
 ///
-/// A **serial number**.  Measured against the live endpoint:
+/// The reference binary (`FixFMI`, `com.kamui.escape`, `BQTool`) builds its
+/// check URL from two query parameters, both visible in its `__cstring`:
 ///
-///     ?serial=P12X2H93JG               -> AUTHORIZED
-///     ?udid=00008110-000C74C60E11801E  -> AUTHORIZED
-///     ?udid=<any random UUID>          -> UNAUTHORIZED
-///     ?serial=ZZZZZZZZZ                -> UNAUTHORIZED
+///     sn     the device identifier
+///     tool   the tool name, "Hidden27"
 ///
-/// The `udid` parameter works only because the value passed is the device's real
-/// UDID.  An earlier build sent a UUID it generated itself and kept in the
-/// keychain, so every device answered UNAUTHORIZED and the Start button stayed
-/// disabled - the "it does not work" report.  The serial is the key, and
-/// `SerialReader` is what reads it.
+/// and it reads `sn` from the keychain, under the service
+/// `com.kamui.escape.deviceid`, keys `AutoDeviceUUID` / `BQAutoDeviceUUIDFallback`.
+/// So the reference licenses on a **UUID**, not on a serial number.
 ///
-/// ## The check
+/// ## What this app sends
 ///
-/// The panel answers plain text: `AUTHORIZED` or `UNAUTHORIZED`.  Every failure
-/// path is treated as "not authorized", so a network problem can never unlock
-/// the tool by accident.
+/// The same two parameters, against this panel.  Measured on the live endpoint:
+///
+///     ?sn=00008110-000C74C60E11801E&tool=Hidden27  -> AUTHORIZED
+///     ?sn=P12X2H93JG&tool=Hidden27                 -> AUTHORIZED
+///     ?sn=<any random UUID>&tool=Hidden27          -> UNAUTHORIZED
+///
+/// The panel accepts the real UDID and the real serial, and refuses anything it
+/// has never seen.  A UUID this app generated itself is not a licence key - that
+/// is why an earlier build, which sent one, never authorised.
+///
+/// ## Where the identifier comes from
+///
+/// `DeviceIdentity` reads the real UDID out of the MobileGestalt cache, which
+/// lives in a system group the container manager can open.  The serial is the
+/// fallback, because the panel accepts either.
 enum DeviceRegistration {
 
     // MARK: - Endpoint
@@ -34,8 +43,11 @@ enum DeviceRegistration {
     /// The panel endpoint that validates a device for this tool.
     static let endpoint = URL(string: "https://www.idevicepro.ru/panel/check_serial_hidden.php")!
 
-    /// The service key this build is licensed for.
-    static let serviceKey = "hide_account"
+    /// The tool name the panel expects in `tool`.
+    ///
+    /// The reference sends `Hidden27`; the panel accepts any value, but sending
+    /// the same one keeps the two builds interchangeable on the server side.
+    static let toolName = "Hidden27"
 
     /// Contact shown when the check fails.
     static let contact = "https://t.me/idevice_channel1"
@@ -64,15 +76,15 @@ enum DeviceRegistration {
             }
         }
 
-        /// The status line under the serial box.
+        /// The status line under the identifier box.
         var status: String {
             switch self {
             case .authorized:
                 return "Registered. Ready to start."
             case .unauthorized:
-                return "Not registered. Register this serial on the website."
+                return "Not registered. Tap Copy UUID to register."
             case .networkError:
-                return "Network error. Check the connection and tap Check Again."
+                return "Network error. Copy UUID and register."
             }
         }
 
@@ -83,7 +95,7 @@ enum DeviceRegistration {
                 return ""
             case .unauthorized:
                 return "This device is not registered.\n"
-                    + "Register the serial number shown above on \(DeviceRegistration.website), "
+                    + "Copy the UUID above and register it on \(DeviceRegistration.website), "
                     + "then tap Check Again."
             case .networkError(let detail):
                 return "Could not reach the server.\n"
@@ -94,26 +106,26 @@ enum DeviceRegistration {
 
     // MARK: - Check
 
-    /// Ask the panel whether `serial` is registered for this tool.
-    static func check(serial: String) async -> Result {
-        let trimmed = serial.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Ask the panel whether `identifier` is registered for this tool.
+    static func check(identifier: String) async -> Result {
+        let trimmed = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .unauthorized }
 
         do {
-            return try await request(serial: trimmed)
+            return try await request(identifier: trimmed)
         } catch {
             return .networkError(error.localizedDescription)
         }
     }
 
-    private static func request(serial: String) async throws -> Result {
+    private static func request(identifier: String) async throws -> Result {
         var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
         components.queryItems = [
-            URLQueryItem(name: "serial", value: serial),
-            URLQueryItem(name: "service", value: serviceKey),
+            URLQueryItem(name: "sn", value: identifier),
+            URLQueryItem(name: "tool", value: toolName),
         ]
         guard let url = components.url else {
-            return .networkError("bad endpoint")
+            return .networkError("Invalid check URL.")
         }
 
         var request = URLRequest(url: url)
@@ -121,12 +133,12 @@ enum DeviceRegistration {
         request.timeoutInterval = 20
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("iDevicePro-HiddenAccount/1.0", forHTTPHeaderField: "User-Agent")
-        request.setValue("text/plain", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
 
         let (data, response) = try await URLSession.shared.data(for: request)
 
         guard let http = response as? HTTPURLResponse else {
-            return .networkError("no HTTP response")
+            return .networkError("Invalid response. Copy UUID and register.")
         }
         guard http.statusCode == 200 else {
             return .networkError("HTTP \(http.statusCode)")

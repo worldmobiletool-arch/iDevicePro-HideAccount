@@ -20,9 +20,10 @@ import UIKit
 /// start a run, because the run would change a system file on a device the panel
 /// has not authorised.
 ///
-/// The licence key is the **serial number**, not a UUID this app invents.  The
-/// panel answers UNAUTHORIZED for any identifier it has never seen, so a
-/// generated UUID could never license a device - see `SerialReader`.
+/// The licence key is the device's **real identifier** - its UDID, or its serial
+/// as the fallback - not a UUID this app invents.  The panel answers
+/// UNAUTHORIZED for any identifier it has never seen, so a generated UUID could
+/// never license a device.  See `DeviceIdentity`.
 @MainActor
 final class FixFMIModel: ObservableObject {
 
@@ -31,7 +32,7 @@ final class FixFMIModel: ObservableObject {
     @Published private(set) var model = ""
     @Published private(set) var productType = ""
     @Published private(set) var iosVersion = ""
-    @Published private(set) var serial = ""
+    @Published private(set) var identifier = ""
     @Published private(set) var registration: DeviceRegistration.Result?
     @Published private(set) var checking = false
     @Published private(set) var log: [String] = []
@@ -58,10 +59,10 @@ final class FixFMIModel: ObservableObject {
         // before the first frame is drawn.
         let lines = LineCollector()
         let read = await Task.detached(priority: .userInitiated) {
-            SerialReader.read { line in lines.append(line) }
+            DeviceIdentity.read { line in lines.append(line) }
         }.value
         lines.drain(into: self)
-        serial = read ?? ""
+        identifier = read ?? ""
 
         await checkRegistration()
     }
@@ -72,18 +73,18 @@ final class FixFMIModel: ObservableObject {
         checking = true
         defer { checking = false }
 
-        guard !serial.isEmpty else {
+        guard !identifier.isEmpty else {
             registration = .unauthorized
-            append("No serial number: the panel cannot license this device.")
+            append("No device identifier: the panel cannot license this device.")
             return
         }
 
         append("Checking registration status\u{2026}")
-        let result = await DeviceRegistration.check(serial: serial)
+        let result = await DeviceRegistration.check(identifier: identifier)
         registration = result
         append(result.message)
         if case .unauthorized = result {
-            append("Register the serial \(serial) on \(DeviceRegistration.website)")
+            append("Register the UUID \(identifier) on \(DeviceRegistration.website)")
         }
     }
 
@@ -104,7 +105,7 @@ final class FixFMIModel: ObservableObject {
 
         append("Starting\u{2026}")
         do {
-            // Same reason as the serial read: the container query, the plist
+            // Same reason as the identifier read: the container query, the plist
             // round-trip and the write are all blocking, and on the main actor
             // they would freeze the log the operator is watching.
             let lines = LineCollector()

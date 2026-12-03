@@ -61,7 +61,7 @@ struct FixFMIView: View {
             divider
             row("iOS Version", model.iosVersion)
             divider
-            row("Serial Number", model.serial)
+            row("Serial Number", model.identifier)
         }
         .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -94,12 +94,12 @@ struct FixFMIView: View {
 
     private var identifierCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Serial number for this device")
+            Text("Unique ID for this device")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
 
-            Text(model.serial.isEmpty ? "\u{2014}" : model.serial)
+            Text(model.identifier.isEmpty ? "\u{2014}" : model.identifier)
                 .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -109,8 +109,8 @@ struct FixFMIView: View {
                 .textSelection(.enabled)
 
             HStack(spacing: 8) {
-                smallButton("Copy Serial") {
-                    UIPasteboard.general.string = model.serial
+                smallButton("Copy UUID") {
+                    UIPasteboard.general.string = model.identifier
                 }
                 smallButton("Check Again") {
                     Task { await model.checkRegistration() }

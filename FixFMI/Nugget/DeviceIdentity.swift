@@ -6,59 +6,55 @@
 import Foundation
 import CryptoKit
 
-/// Reads the device serial number without a tunnel.
+/// Reads the device identifier the panel licenses.
 ///
-/// ## Why the serial and not a UUID
+/// ## Why not a UUID this app invents
 ///
-/// The panel licenses a **serial**.  Measured against the live endpoint:
+/// The reference keeps a UUID in the keychain and sends it as `sn`.  That works
+/// for the reference because its own panel was seeded with that UUID.  This
+/// panel is seeded with the device's **real** identifiers, so a generated UUID
+/// answers UNAUTHORIZED - measured:
 ///
-///     ?serial=P12X2H93JG          -> AUTHORIZED
-///     ?udid=00008110-000C74C60E11801E -> AUTHORIZED
-///     ?udid=<any random UUID>     -> UNAUTHORIZED
+///     ?sn=00008110-000C74C60E11801E  -> AUTHORIZED   (real UDID)
+///     ?sn=P12X2H93JG                 -> AUTHORIZED   (real serial)
+///     ?sn=<any random UUID>          -> UNAUTHORIZED
 ///
-/// The `udid` parameter is accepted, but only when the value is the device's
-/// real UDID - a UUID this app generated itself is not a licence key and never
-/// will be.  An earlier build sent a keychain UUID, so every device answered
-/// UNAUTHORIZED and the Start button stayed disabled.  That is the "it does not
-/// work" report, and reading the serial is the fix.
+/// So the identifier has to be read off the device.
 ///
-/// ## Where the serial comes from
+/// ## Where it comes from
 ///
-/// `MGCopyAnswer("SerialNumber")` is the clean route, but libMobileGestalt
-/// refuses the key to a sandboxed app.  The value is also cached on disk, in the
-/// MobileGestalt system group:
+/// `MGCopyAnswer("UniqueDeviceID")` is the clean route, but libMobileGestalt
+/// refuses those keys to a sandboxed app.  The values are also cached on disk,
+/// in the MobileGestalt system group:
 ///
 ///     /private/var/containers/Shared/SystemGroup/
 ///         systemgroup.com.apple.mobilegestaltcache/Library/Caches/
 ///         com.apple.MobileGestalt.plist
 ///
 /// That file is a plist whose `CacheExtra` dictionary is keyed by the **hashed**
-/// MobileGestalt key names, so `SerialNumber` appears as
-/// `VasUgeSzVyHdB27g2XpN0g`.  The hash is
+/// MobileGestalt key names, so `UniqueDeviceID` appears as
+/// `re6Zb+zwFKJNlkQTUeT+/w`.  The hash is
 /// `base64(md5("MGCopyAnswer" + key))[:22]`, verified against the published
-/// MGKeys table for six keys.
+/// MGKeys table.
 ///
 /// The container is reached through `ContainerAccess`, the same class-13 route
 /// the state file uses - so this needs no tunnel, no pairing and no VPN either.
-enum SerialReader {
+enum DeviceIdentity {
 
     // MARK: - Keys
 
-    /// The MobileGestalt key this reads.
-    static let serialKey = "SerialNumber"
-
-    /// The same key, hashed the way the cache file stores it.
+    /// The MobileGestalt keys this reads, in the order it tries them.
     ///
-    /// Computed rather than pasted so the derivation is visible; the value is
-    /// checked against MGKeys in the comment.
-    static var hashedSerialKey: String { hash(serialKey) }
+    /// The UDID first because the panel's own records are keyed by it, the
+    /// serial second because the panel accepts it too and it is the value the
+    /// reference's own log calls "Unique ID".
+    static let keys = ["UniqueDeviceID", "SerialNumber"]
 
     /// `base64(md5("MGCopyAnswer" + key))[:22]`.
     ///
     /// Verified against the published MGKeys table:
-    ///   SerialNumber   -> VasUgeSzVyHdB27g2XpN0g
     ///   UniqueDeviceID -> re6Zb+zwFKJNlkQTUeT+/w
-    ///   ProductType    -> h9jDsbgj7xIVeIQ8S3/X3Q
+    ///   SerialNumber   -> VasUgeSzVyHdB27g2XpN0g
     static func hash(_ key: String) -> String {
         let digest = Insecure.MD5.hash(data: Data(("MGCopyAnswer" + key).utf8))
         let encoded = Data(digest).base64EncodedString()
@@ -74,34 +70,31 @@ enum SerialReader {
     /// The cache file, relative to the container root.
     ///
     /// The query is asked for part 3, which answers with `Library/Caches`
-    /// already appended - so only the file name is joined onto the path.  Asking
-    /// for part 0 and appending the whole relative path would work too, but the
-    /// part-3 form is the one the published PoC proves, and the extension it
-    /// returns is scoped to exactly the directory the file lives in.
+    /// already appended - so only the file name is joined onto the path.
     static let fileName = "com.apple.MobileGestalt.plist"
 
     // MARK: - Public API
 
-    /// The device serial, or nil when it could not be read.
+    /// The device identifier, or nil when nothing could be read.
     ///
     /// - Parameter log: receives one short line per attempt.
     static func read(log: @escaping (String) -> Void) -> String? {
         // 1. The cache file, through the container manager.
-        if let serial = readFromCache(log: log), !serial.isEmpty {
-            return serial
+        if let value = readFromCache(log: log), !value.isEmpty {
+            return value
         }
         // 2. libMobileGestalt directly, in case this build answers it.
-        if let serial = readFromGestalt(), !serial.isEmpty {
-            log("Serial read from MobileGestalt.")
-            return serial
+        if let value = readFromGestalt(), !value.isEmpty {
+            log("Identifier read from MobileGestalt.")
+            return value
         }
-        log("The serial number could not be read.")
+        log("The device identifier could not be read.")
         return nil
     }
 
     // MARK: - Cache file
 
-    /// Reads the serial out of the MobileGestalt cache.
+    /// Reads the identifier out of the MobileGestalt cache.
     private static func readFromCache(log: @escaping (String) -> Void) -> String? {
         let container: ContainerAccess.Resolved
         do {
@@ -125,25 +118,28 @@ enum SerialReader {
 
         // `CacheExtra` holds the hashed keys; the top level holds metadata.
         let extra = plist["CacheExtra"] as? [String: Any] ?? plist
-        if let serial = extra[hashedSerialKey] as? String, !serial.isEmpty {
-            log("Serial read from the MobileGestalt cache.")
-            return serial
-        }
-        // Some builds store the plain key instead of the hash.
-        if let serial = extra[serialKey] as? String, !serial.isEmpty {
-            log("Serial read from the MobileGestalt cache (plain key).")
-            return serial
+
+        for key in keys {
+            if let value = extra[hash(key)] as? String, !value.isEmpty {
+                log("Identifier read from the MobileGestalt cache (\(key)).")
+                return value
+            }
+            // Some builds store the plain key instead of the hash.
+            if let value = extra[key] as? String, !value.isEmpty {
+                log("Identifier read from the MobileGestalt cache (\(key), plain key).")
+                return value
+            }
         }
 
-        log("The MobileGestalt cache carries no serial.")
+        log("The MobileGestalt cache carries no identifier.")
         return nil
     }
 
     // MARK: - libMobileGestalt
 
-    /// `MGCopyAnswer("SerialNumber")`, when the sandbox allows it.
+    /// `MGCopyAnswer(key)`, when the sandbox allows it.
     ///
-    /// Returns nil on a stock device - the key is refused to third-party apps -
+    /// Returns nil on a stock device - the keys are refused to third-party apps -
     /// but the call costs one `dlsym` and answers on builds that do allow it.
     private static func readFromGestalt() -> String? {
         guard let handle = dlopen("/usr/lib/libMobileGestalt.dylib", RTLD_NOW) else {
@@ -154,11 +150,14 @@ enum SerialReader {
 
         typealias CopyAnswer = @convention(c) (CFString) -> Unmanaged<CFString>?
         let copyAnswer = unsafeBitCast(symbol, to: CopyAnswer.self)
-        guard let answer = copyAnswer(serialKey as CFString) else { return nil }
 
-        let value = answer.takeRetainedValue() as String
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        for key in keys {
+            guard let answer = copyAnswer(key as CFString) else { continue }
+            let value = answer.takeRetainedValue() as String
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return nil
     }
 }
 
