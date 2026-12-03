@@ -2,13 +2,35 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>get-task-allow</key>
-	<true/>
+	<!-- ============================================================
+	     iDevicePro TEAM
+	     DEVELOPER: SHERZOD99
+	     ============================================================ -->
+
+	<!-- The app group entitlement.
+	     This is what makes class7-symlink possible and what lets
+	     container_copy_sandbox_token answer for a system group. The
+	     reference carries five groups; one is enough to swap, and the
+	     signing profile decides which name is allowed. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.idevicepro.hiddenaccount</string>
+	</array>
+
+	<!-- The iokit clients the reference declares. -->
 	<key>com.apple.security.iokit-user-client-class</key>
 	<array>
 		<string>AGXDeviceUserClient</string>
 		<string>IOHDIXControllerUserClient</string>
 		<string>IOSurfaceRootUserClient</string>
 	</array>
+
+	<!-- Debugging is allowed on a sideloaded build. -->
+	<key>get-task-allow</key>
+	<true/>
+
+	<!-- ============================================================
+	     iDevicePro TEAM DEVELOPER (SHERZOD99)
+	     ============================================================ -->
 </dict>
 </plist>

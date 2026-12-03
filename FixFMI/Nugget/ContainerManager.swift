@@ -79,6 +79,8 @@ struct ContainerManager {
     private typealias ErrorGetMessage = @convention(c) (UnsafeMutableRawPointer?) -> UnsafePointer<CChar>?
     private typealias ErrorGetPosix = @convention(c) (UnsafeMutableRawPointer?) -> Int32
     private typealias ObjectGetPath = @convention(c) (UnsafeMutableRawPointer?) -> UnsafePointer<CChar>?
+    private typealias ObjectCopy = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
+    private typealias ObjectFree = @convention(c) (UnsafeMutableRawPointer?) -> Void
     private typealias CopySandboxToken = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>?
     private typealias SandboxConsume = @convention(c) (UnsafePointer<CChar>) -> Int64
     private typealias SandboxRelease = @convention(c) (Int64) -> Int32
@@ -100,6 +102,8 @@ struct ContainerManager {
     private let errorGetMessage: ErrorGetMessage?
     private let errorGetPosix: ErrorGetPosix?
     private let objectGetPath: ObjectGetPath
+    private let objectCopy: ObjectCopy?
+    private let objectFree: ObjectFree?
     private let copySandboxToken: CopySandboxToken
     private let sandboxConsume: SandboxConsume
     private let sandboxRelease: SandboxRelease
@@ -155,6 +159,11 @@ struct ContainerManager {
         queryGetSingleResult = try symbol("container_query_get_single_result", as: QueryGetSingleResult.self)
         queryFree = try symbol("container_query_free", as: QueryFree.self)
         objectGetPath = try symbol("container_object_get_path", as: ObjectGetPath.self)
+        // Optional: the reference does not link these, but a build that exports
+        // them can copy the borrowed result, and a copied object sometimes
+        // answers container_copy_sandbox_token where the borrowed one does not.
+        objectCopy = optionalSymbol("container_object_copy", as: ObjectCopy.self)
+        objectFree = optionalSymbol("container_object_free", as: ObjectFree.self)
         copySandboxToken = try symbol("container_copy_sandbox_token", as: CopySandboxToken.self)
         sandboxConsume = try symbol("sandbox_extension_consume", as: SandboxConsume.self)
         sandboxRelease = try symbol("sandbox_extension_release", as: SandboxRelease.self)
@@ -228,19 +237,44 @@ struct ContainerManager {
         // The token is a malloc'd C string, not an xpc object.  It is handed to
         // sandbox_extension_consume and then freed with `free` - releasing a C
         // string with `xpc_release` corrupts the heap.
-        guard let token = copySandboxToken(result) else {
-            queryFree(query)
-            throw ContainerAccess.AccessError.tokenFailed("container_copy_sandbox_token returned nil")
+        //
+        // Two attempts, because a borrowed result does not always answer: the
+        // reference takes the borrowed one, but on a build where that returns
+        // nil the copied object can still produce a token.  Measured on the
+        // device: the borrowed result answered nil for the Find My group.
+        var handle: Int64 = -1
+        var detail = "container_copy_sandbox_token returned nil"
+
+        if let token = copySandboxToken(result) {
+            if token.pointee == 0 {
+                detail = "the sandbox token was empty"
+            } else {
+                handle = sandboxConsume(UnsafePointer(token))
+                if handle <= 0 {
+                    detail = "sandbox_extension_consume returned \(handle)"
+                }
+            }
+            free(token)
+        } else if let objectCopy, let copied = objectCopy(result) {
+            // The copied object owns its own token; free it when done.
+            if let token = copySandboxToken(copied) {
+                if token.pointee != 0 {
+                    handle = sandboxConsume(UnsafePointer(token))
+                    if handle <= 0 {
+                        detail = "sandbox_extension_consume returned \(handle) (copied object)"
+                    }
+                } else {
+                    detail = "the sandbox token was empty (copied object)"
+                }
+                free(token)
+            }
+            objectFree?(copied)
         }
-        let isEmpty = token.pointee == 0
-        let handle = isEmpty ? -1 : sandboxConsume(UnsafePointer(token))
-        free(token)
+
         queryFree(query)
 
         guard handle > 0 else {
-            throw ContainerAccess.AccessError.tokenFailed(
-                isEmpty ? "the sandbox token was empty"
-                        : "sandbox_extension_consume returned \(handle)")
+            throw ContainerAccess.AccessError.tokenFailed(detail)
         }
 
         return ContainerAccess.Resolved(path: path,

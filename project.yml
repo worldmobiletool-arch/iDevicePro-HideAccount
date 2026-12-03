@@ -373,6 +373,10 @@ targets:
           - "$(inherited)"
           - "@executable_path/Frameworks"
         PROVISIONING_PROFILE_SPECIFIER: ""
+        # The entitlements file.  Without it the build carries no app group, and
+        # container_copy_sandbox_token answers nil for a system group - which is
+        # exactly the failure the device log showed.
+        CODE_SIGN_ENTITLEMENTS: FixFMI/entitlements.plist
         # XcodeGen derives PRODUCT_NAME from the *project* name unless the target
         # says otherwise, so without this the second app is built as
         # iDeviceProHideAccount.app and its CFBundleExecutable
