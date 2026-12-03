@@ -142,7 +142,7 @@ final class FixFMIModel: ObservableObject {
         ]
         for group in ["systemgroup.com.apple.mobileactivationd",
                       "systemgroup.com.apple.mobilegestaltcache"] {
-            guard let container = try? ContainerAccess.resolve(group: group) else { continue }
+            guard let container = try? ContainerAccess.resolve(identifier: group) else { continue }
             for relative in candidates {
                 let url = URL(fileURLWithPath: container.path).appendingPathComponent(relative)
                 guard let data = try? Data(contentsOf: url),

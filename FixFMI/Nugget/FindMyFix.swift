@@ -109,7 +109,7 @@ enum FindMyFix {
         log("Opening the Find My container\u{2026}")
         let container: ContainerAccess.Resolved
         do {
-            container = try ContainerAccess.resolve(group: group)
+            container = try ContainerAccess.resolve(identifier: group)
         } catch {
             throw FixError.noContainer(error.localizedDescription)
         }

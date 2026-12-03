@@ -312,13 +312,12 @@ targets:
         buildPhase: resources
     info:
       path: FixFMI/layout/Applications/iDeviceProFixFMI.app/Info.plist
+    # No package dependencies.  The app reaches the Find My container through
+    # libsystem_containermanager, which is a system library loaded at runtime -
+    # there is no tunnel, no pairing record and no device gateway, so neither
+    # Minimuxer nor AirliftFFI is linked.  Security is for the keychain that
+    # holds the device identifier.
     dependencies:
-      - package: Minimuxer
-        product: Minimuxer
-      - package: Minimuxer
-        product: AirliftFFI
-      - sdk: libsqlite3.tbd
-      - sdk: CoreLocation.framework
       - sdk: Security.framework
     settings:
       base:
