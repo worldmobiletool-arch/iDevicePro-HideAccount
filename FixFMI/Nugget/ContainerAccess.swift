@@ -124,11 +124,15 @@ enum ContainerAccess {
         let containerClass: ContainerClass
         /// True when the sandbox extension was activated, i.e. the path is writable.
         let extended: Bool
-        /// The container object the query returned.
+        /// Which call activated the extension: `activate` or `consume`.
         ///
-        /// Kept for diagnostics only.  The reference never frees it, and the
-        /// sandbox extension it produced outlives the call, so nothing here
-        /// depends on the handle staying alive.
+        /// Recorded because the two are different routes to the same permission
+        /// and a failure report is only useful if it says which one was tried.
+        let route: String
+        /// The **owned** container object the extension belongs to.
+        ///
+        /// Freeing it is what revokes the extension, so the caller holds it
+        /// until the work is done and then calls `release`.
         let handle: UnsafeMutableRawPointer?
     }
 
@@ -159,13 +163,13 @@ enum ContainerAccess {
         throw AccessError.noContainer(identifier + " [" + failures.joined(separator: "; ") + "]")
     }
 
-    /// Release a resolved container.
+    /// Release a resolved container, revoking its sandbox extension.
     ///
-    /// A no-op, and deliberately so: the reference does not free the container
-    /// object either, and the sandbox extension it produced stays valid for the
-    /// life of the process.  The call site exists so a future version that does
-    /// need to revoke the extension has one place to do it.
+    /// Called once the work is done.  `container_object_free` is what revokes
+    /// the extension, so this is the call that closes the door again - the
+    /// published PoC checks that the path is denied after it runs.
     static func release(_ resolved: Resolved) {
+        guard resolved.handle != nil else { return }
         guard let mcm = try? ContainerManager() else { return }
         mcm.release(resolved)
     }

@@ -113,7 +113,7 @@ enum FindMyFix {
         } catch {
             throw FixError.noContainer(error.localizedDescription)
         }
-        log("Container: \(container.path) (class \(container.containerClass.rawValue))")
+        log("Container: \(container.path) (class \(container.containerClass.rawValue), \(container.route))")
 
         let fileURL = URL(fileURLWithPath: container.path).appendingPathComponent(relativePath)
 
@@ -142,9 +142,9 @@ enum FindMyFix {
 
         log("fmipActive: \(describe(previous)) \u{2192} false")
 
-        // Nothing to revoke: the extension lives for the life of the process,
-        // which is what the reference does too.  The call is kept so the release
-        // point is stated rather than implied.
+        // Revoke the extension now the write is done.  `container_object_free`
+        // is what revokes it, so this has to come after the write and not
+        // before - the published PoC checks the path is denied afterwards.
         ContainerAccess.release(container)
 
         log("Done.")
