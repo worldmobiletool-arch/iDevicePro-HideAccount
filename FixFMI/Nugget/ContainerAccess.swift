@@ -59,6 +59,31 @@ enum ContainerAccess {
             case .systemGroupFallback, .systemGroup: return true
             }
         }
+
+        /// The operation mask the query is asked for.
+        ///
+        /// Not optional: a query with no flags resolves no result at all, which
+        /// reads exactly like "no such container".  `0x900000000` is the
+        /// read/write mask the class-13 request uses; `0x8100000000` is the one
+        /// the class-12 geod request uses.
+        var flags: UInt64 {
+            switch self {
+            case .appData: return 0x900000000
+            case .systemGroupFallback: return 0x8100000000
+            case .systemGroup: return 0x900000000
+            }
+        }
+
+        /// Which part of the container to resolve.
+        ///
+        /// Also not optional.  `0` is the whole container, which is what the
+        /// state file needs; `3` is the Caches part the MobileGestalt request
+        /// asks for.
+        var part: UInt64 {
+            switch self {
+            case .appData, .systemGroupFallback, .systemGroup: return 0
+            }
+        }
     }
 
     /// The container this tool needs.

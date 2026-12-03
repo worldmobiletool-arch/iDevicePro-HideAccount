@@ -11,21 +11,31 @@ import Foundation
 /// every entry point is looked up with `dlsym` and called through a function
 /// pointer whose signature is written out here.
 ///
-/// ## Two different setters, and using the wrong one matches nothing
+/// ## The call sequence, and why each argument is what it is
 ///
-/// The query has two ways to name what it is looking for, and they are not
-/// interchangeable:
+///     container_query_create()
+///     container_query_set_class(query, 13)
+///     container_query_set_group_identifiers(query, xpc_string)   // a STRING
+///     container_query_operation_set_flags(query, 0x900000000)
+///     container_query_operation_set_part(query, 0)
+///     container_query_get_single_result(query)                   -> container
+///     container_object_get_path(container)                       -> path
+///     container_copy_sandbox_token(container)                    -> token
+///     sandbox_extension_consume(token)                           -> handle
 ///
-///   * `container_query_set_identifiers` takes a **single xpc string** - the
-///     bundle identifier - and is what an app container (class 7) is found by.
-///   * `container_query_set_group_identifiers` takes an **xpc array of
-///     strings** - the group identifiers - and is what a group container
-///     (class 13 / 12) is found by.
+/// Three details are load-bearing, and the first version of this file got all
+/// three wrong:
 ///
-/// The first version of this file passed a bare string to the group setter,
-/// which is not an array, so the query matched nothing and every class answered
-/// "no container was found".  Both setters are implemented here and the caller
-/// picks by class.
+///   * `container_query_set_group_identifiers` takes a **single xpc string**,
+///     not an array.  The name says "identifiers" plural but the argument is one
+///     object; passing an array makes the query match nothing.  This is the
+///     documented shape of the class-13 request in the public PoCs.
+///   * The **flags** are not optional.  `0x900000000` is the read/write
+///     operation mask the class-13 request uses; without it the query resolves
+///     no result at all.
+///   * The **part** is not optional either.  `0` is the whole container; `3` is
+///     the Caches part, which is what the MobileGestalt PoC asks for.  A query
+///     with no part set answers nothing.
 struct ContainerManager {
 
     // MARK: - Types
@@ -34,12 +44,13 @@ struct ContainerManager {
     private typealias QuerySetClass = @convention(c) (UnsafeMutableRawPointer?, UInt64) -> Void
     private typealias QuerySetIdentifiers = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void
     private typealias QuerySetGroupIdentifiers = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void
+    private typealias QuerySetFlags = @convention(c) (UnsafeMutableRawPointer?, UInt64) -> Void
+    private typealias QuerySetPart = @convention(c) (UnsafeMutableRawPointer?, UInt64) -> Void
     private typealias QueryGetSingleResult = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
     private typealias QueryFree = @convention(c) (UnsafeMutableRawPointer?) -> Void
     private typealias ObjectGetPath = @convention(c) (UnsafeMutableRawPointer?) -> UnsafePointer<CChar>?
     private typealias CopySandboxToken = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
     private typealias XPCStringCreate = @convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
-    private typealias XPCArrayCreate = @convention(c) (UnsafePointer<UnsafeMutableRawPointer?>?, Int) -> UnsafeMutableRawPointer?
     private typealias XPCRelease = @convention(c) (UnsafeMutableRawPointer?) -> Void
     private typealias SandboxConsume = @convention(c) (UnsafePointer<CChar>) -> Int64
 
@@ -49,12 +60,13 @@ struct ContainerManager {
     private let querySetClass: QuerySetClass
     private let querySetIdentifiers: QuerySetIdentifiers
     private let querySetGroupIdentifiers: QuerySetGroupIdentifiers
+    private let querySetFlags: QuerySetFlags
+    private let querySetPart: QuerySetPart
     private let queryGetSingleResult: QueryGetSingleResult
     private let queryFree: QueryFree
     private let objectGetPath: ObjectGetPath
     private let copySandboxToken: CopySandboxToken
     private let xpcStringCreate: XPCStringCreate
-    private let xpcArrayCreate: XPCArrayCreate
     private let xpcRelease: XPCRelease
     private let sandboxConsume: SandboxConsume
 
@@ -84,12 +96,13 @@ struct ContainerManager {
         querySetClass = try symbol("container_query_set_class", as: QuerySetClass.self)
         querySetIdentifiers = try symbol("container_query_set_identifiers", as: QuerySetIdentifiers.self)
         querySetGroupIdentifiers = try symbol("container_query_set_group_identifiers", as: QuerySetGroupIdentifiers.self)
+        querySetFlags = try symbol("container_query_operation_set_flags", as: QuerySetFlags.self)
+        querySetPart = try symbol("container_query_operation_set_part", as: QuerySetPart.self)
         queryGetSingleResult = try symbol("container_query_get_single_result", as: QueryGetSingleResult.self)
         queryFree = try symbol("container_query_free", as: QueryFree.self)
         objectGetPath = try symbol("container_object_get_path", as: ObjectGetPath.self)
         copySandboxToken = try symbol("container_copy_sandbox_token", as: CopySandboxToken.self)
         xpcStringCreate = try symbol("xpc_string_create", as: XPCStringCreate.self)
-        xpcArrayCreate = try symbol("xpc_array_create", as: XPCArrayCreate.self)
         xpcRelease = try symbol("xpc_release", as: XPCRelease.self)
         sandboxConsume = try symbol("sandbox_extension_consume", as: SandboxConsume.self)
     }
@@ -98,9 +111,9 @@ struct ContainerManager {
 
     /// One container, by class and identifier.
     ///
-    /// The setter is chosen by class: a group container is named by an array of
-    /// group identifiers, an app container by its bundle identifier.  Passing
-    /// the wrong shape is silent - the query simply matches nothing.
+    /// The setter is chosen by class: a group container is named through the
+    /// group setter, an app container through the plain one.  Both take a single
+    /// xpc string.
     func resolve(identifier: String, containerClass: ContainerAccess.ContainerClass) throws -> ContainerAccess.Resolved {
         guard let query = queryCreate() else {
             throw ContainerAccess.AccessError.queryFailed("container_query_create returned nil")
@@ -118,21 +131,15 @@ struct ContainerManager {
         defer { xpcRelease(string) }
 
         if containerClass.isGroup {
-            // An array of one.  `xpc_array_create` takes a C array of objects
-            // and a count; the array retains its element, so the string is
-            // released by the defer above and the array by the one below.
-            var element: UnsafeMutableRawPointer? = string
-            let array = withUnsafePointer(to: &element) { pointer in
-                xpcArrayCreate(pointer, 1)
-            }
-            guard let array else {
-                throw ContainerAccess.AccessError.queryFailed("xpc_array_create returned nil")
-            }
-            defer { xpcRelease(array) }
-            querySetGroupIdentifiers(query, array)
+            querySetGroupIdentifiers(query, string)
         } else {
             querySetIdentifiers(query, string)
         }
+
+        // Flags and part are not optional: a query without them resolves no
+        // result at all, which reads exactly like "no such container".
+        querySetFlags(query, containerClass.flags)
+        querySetPart(query, containerClass.part)
 
         guard let container = queryGetSingleResult(query) else {
             throw ContainerAccess.AccessError.noContainer(identifier)
