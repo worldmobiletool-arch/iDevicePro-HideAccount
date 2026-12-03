@@ -185,7 +185,10 @@ echo "named: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$FIX_PLI
 /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundlePrimaryIcon dict" "$FIX_PLIST"
 /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles array" "$FIX_PLIST"
 /usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles:0 string AppIcon60x60" "$FIX_PLIST"
-/usr/libexec/PlistBuddy -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName string AppIcon" "$FIX_PLIST"
+# No CFBundleIconName: it names a rendition inside Assets.car, and this bundle
+# has no catalog.  With the key present and the catalog absent iOS draws a blank
+# icon instead of falling back to the loose PNGs.
+/usr/libexec/PlistBuddy -c "Delete :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName" "$FIX_PLIST" 2>/dev/null || true
 
 /usr/libexec/PlistBuddy -c "Delete :CFBundleIcons~ipad" "$FIX_PLIST" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad dict" "$FIX_PLIST"
@@ -193,7 +196,7 @@ echo "named: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$FIX_PLI
 /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles array" "$FIX_PLIST"
 /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles:0 string AppIcon60x60" "$FIX_PLIST"
 /usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles:1 string AppIcon76x76" "$FIX_PLIST"
-/usr/libexec/PlistBuddy -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconName string AppIcon" "$FIX_PLIST"
+/usr/libexec/PlistBuddy -c "Delete :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconName" "$FIX_PLIST" 2>/dev/null || true
 
 echo "icons: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFiles:0' "$FIX_PLIST")"
 

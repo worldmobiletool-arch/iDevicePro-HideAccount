@@ -342,17 +342,21 @@ targets:
         CFBundleDisplayName: iDevicePro Hidden Account
         CFBundleShortVersionString: "1.0"
         CFBundleVersion: "1"
-        # The icon keys.  Xcode drops them from a target with no asset catalog,
-        # so they are stated here as well as patched onto the packaged copy in
-        # scripts/build-ipa.sh - belt and braces, because a missing
-        # CFBundleIconFiles is a blank icon on the home screen.
+        # The icon keys, and only the loose-PNG ones.
+        #
+        # This target has no asset catalog, so there is no Assets.car in the
+        # bundle.  CFBundleIconName points iOS at that catalog: with the key
+        # present and the catalog absent, iOS looks for the rendition, finds
+        # nothing and draws a blank icon - it does not fall back to
+        # CFBundleIconFiles.  Measured on the built bundle: the key was there,
+        # Assets.car was not, and the home screen showed an empty square.
+        # CFBundleIconFiles alone is what a loose-PNG bundle needs.
         CFBundleIconFiles:
           - AppIcon60x60
         CFBundleIcons:
           CFBundlePrimaryIcon:
             CFBundleIconFiles:
               - AppIcon60x60
-            CFBundleIconName: AppIcon
     # No package dependencies.  The app reaches the Find My container through
     # libsystem_containermanager, which is a system library loaded at runtime -
     # there is no tunnel, no pairing record and no device gateway, so neither
