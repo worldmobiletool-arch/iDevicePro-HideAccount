@@ -197,6 +197,23 @@ echo "named: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$FIX_PLI
 
 echo "icons: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFiles:0' "$FIX_PLIST")"
 
+# Replace the icons Xcode re-encoded with the originals.
+#
+# Xcode's CopyPNGFile re-encodes every PNG it copies and writes it back as RGBA,
+# and iOS refuses to draw an app icon that carries an alpha channel - the app
+# installs with a blank icon even though the files are present and the plist
+# names them.  The source files in the repository are RGB, so copying them over
+# the built ones is both simpler and lossless: no re-encode, no quality loss.
+FIX_ICON_DIR="build/fixfmi-payload/Payload/${FIX_APP_NAME}.app"
+FIX_ICON_SRC="FixFMI/layout/Applications/iDeviceProFixFMI.app"
+copied=0
+for icon in "$FIX_ICON_SRC"/AppIcon*.png; do
+  [ -f "$icon" ] || continue
+  cp -f "$icon" "$FIX_ICON_DIR/$(basename "$icon")"
+  copied=$((copied + 1))
+done
+echo "icons: $copied file(s) restored from source (RGB, no alpha)"
+
 # Strip the symbol table out of the copy being packaged, not out of DerivedData.
 if [ -f "build/fixfmi-payload/Payload/${FIX_APP_NAME}.app/${FIX_APP_NAME}" ]; then
   before="$(stat -f%z "build/fixfmi-payload/Payload/${FIX_APP_NAME}.app/${FIX_APP_NAME}")"

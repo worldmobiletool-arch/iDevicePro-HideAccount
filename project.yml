@@ -310,8 +310,49 @@ targets:
         buildPhase: resources
       - path: FixFMI/layout/Applications/iDeviceProFixFMI.app/AppIcon1024x1024.png
         buildPhase: resources
+    # The plist is GENERATED from the properties below, not read from the file
+    # on disk: XcodeGen writes a default plist over `info.path` and keeps only
+    # what is listed here.  Measured - the built bundle shipped without
+    # UILaunchScreen, without the scene manifest and without the orientation
+    # list, even though the checked-in Info.plist carried all three, and an app
+    # with no UILaunchScreen is launched by iOS in compatibility mode: the whole
+    # SwiftUI column is drawn into a small letterboxed rectangle instead of the
+    # screen.  That is the "the size is still wrong" report, and this block is
+    # the fix.
     info:
       path: FixFMI/layout/Applications/iDeviceProFixFMI.app/Info.plist
+      properties:
+        # An empty dictionary is the whole point: its presence tells iOS the app
+        # supports the native screen size.  Without it the app is letterboxed.
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        LSRequiresIPhoneOS: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIRequiredDeviceCapabilities:
+          - arm64
+        CFBundleDisplayName: iDevicePro Hidden Account
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        # The icon keys.  Xcode drops them from a target with no asset catalog,
+        # so they are stated here as well as patched onto the packaged copy in
+        # scripts/build-ipa.sh - belt and braces, because a missing
+        # CFBundleIconFiles is a blank icon on the home screen.
+        CFBundleIconFiles:
+          - AppIcon60x60
+        CFBundleIcons:
+          CFBundlePrimaryIcon:
+            CFBundleIconFiles:
+              - AppIcon60x60
+            CFBundleIconName: AppIcon
     # No package dependencies.  The app reaches the Find My container through
     # libsystem_containermanager, which is a system library loaded at runtime -
     # there is no tunnel, no pairing record and no device gateway, so neither
