@@ -4,17 +4,23 @@
 // ============================================================
 
 import Foundation
-import Security
 
-/// The device's own identifier, and its registration on the panel.
+/// The device's licence check against the panel.
 ///
-/// ## The identifier
+/// ## What the panel keys on
 ///
-/// `UIDevice.identifierForVendor` is not stable enough for a licence: it changes
-/// when every app from the vendor is removed.  A UUID kept in the keychain is
-/// stable across reinstalls of this app and is what the tool this is modelled on
-/// uses, so that is what is used here - generated once, stored under a service
-/// name of this app's own, and read back on every launch.
+/// A **serial number**.  Measured against the live endpoint:
+///
+///     ?serial=P12X2H93JG               -> AUTHORIZED
+///     ?udid=00008110-000C74C60E11801E  -> AUTHORIZED
+///     ?udid=<any random UUID>          -> UNAUTHORIZED
+///     ?serial=ZZZZZZZZZ                -> UNAUTHORIZED
+///
+/// The `udid` parameter works only because the value passed is the device's real
+/// UDID.  An earlier build sent a UUID it generated itself and kept in the
+/// keychain, so every device answered UNAUTHORIZED and the Start button stayed
+/// disabled - the "it does not work" report.  The serial is the key, and
+/// `SerialReader` is what reads it.
 ///
 /// ## The check
 ///
@@ -37,52 +43,6 @@ enum DeviceRegistration {
     /// Website shown in the UI.
     static let website = "https://www.idevicepro.ru"
 
-    // MARK: - Keychain
-
-    private static let keychainService = "com.idevicepro.hiddenaccount.deviceid"
-    private static let keychainAccount = "deviceUUID"
-
-    /// The device's stable identifier, created on first use.
-    static func identifier() -> String {
-        if let existing = readKeychain(), !existing.isEmpty {
-            return existing
-        }
-        let fresh = UUID().uuidString
-        writeKeychain(fresh)
-        return fresh
-    }
-
-    private static func readKeychain() -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data,
-              let text = String(data: data, encoding: .utf8) else {
-            return nil
-        }
-        return text
-    }
-
-    private static func writeKeychain(_ value: String) {
-        let data = Data(value.utf8)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-        ]
-        SecItemDelete(query as CFDictionary)
-        var attributes = query
-        attributes[kSecValueData as String] = data
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(attributes as CFDictionary, nil)
-    }
-
     // MARK: - Result
 
     enum Result: Equatable {
@@ -104,15 +64,15 @@ enum DeviceRegistration {
             }
         }
 
-        /// The status line under the UUID box.
+        /// The status line under the serial box.
         var status: String {
             switch self {
             case .authorized:
                 return "Registered. Ready to start."
             case .unauthorized:
-                return "Not registered. Tap Copy UUID to register."
+                return "Not registered. Register this serial on the website."
             case .networkError:
-                return "Network error. Copy UUID and register."
+                return "Network error. Check the connection and tap Check Again."
             }
         }
 
@@ -123,7 +83,7 @@ enum DeviceRegistration {
                 return ""
             case .unauthorized:
                 return "This device is not registered.\n"
-                    + "Copy the UUID above and register it on \(DeviceRegistration.website), "
+                    + "Register the serial number shown above on \(DeviceRegistration.website), "
                     + "then tap Check Again."
             case .networkError(let detail):
                 return "Could not reach the server.\n"
@@ -134,22 +94,22 @@ enum DeviceRegistration {
 
     // MARK: - Check
 
-    /// Ask the panel whether `identifier` is registered for this tool.
-    static func check(identifier: String) async -> Result {
-        let trimmed = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Ask the panel whether `serial` is registered for this tool.
+    static func check(serial: String) async -> Result {
+        let trimmed = serial.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .unauthorized }
 
         do {
-            return try await request(identifier: trimmed)
+            return try await request(serial: trimmed)
         } catch {
             return .networkError(error.localizedDescription)
         }
     }
 
-    private static func request(identifier: String) async throws -> Result {
+    private static func request(serial: String) async throws -> Result {
         var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
         components.queryItems = [
-            URLQueryItem(name: "udid", value: identifier),
+            URLQueryItem(name: "serial", value: serial),
             URLQueryItem(name: "service", value: serviceKey),
         ]
         guard let url = components.url else {

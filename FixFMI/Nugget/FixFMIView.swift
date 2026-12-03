@@ -94,12 +94,12 @@ struct FixFMIView: View {
 
     private var identifierCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Unique ID for this device")
+            Text("Serial number for this device")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
 
-            Text(model.deviceUUID)
+            Text(model.serial.isEmpty ? "\u{2014}" : model.serial)
                 .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -109,8 +109,8 @@ struct FixFMIView: View {
                 .textSelection(.enabled)
 
             HStack(spacing: 8) {
-                smallButton("Copy UUID") {
-                    UIPasteboard.general.string = model.deviceUUID
+                smallButton("Copy Serial") {
+                    UIPasteboard.general.string = model.serial
                 }
                 smallButton("Check Again") {
                     Task { await model.checkRegistration() }

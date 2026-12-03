@@ -19,6 +19,10 @@ import UIKit
 /// decides whether the button does anything: an unregistered device must not
 /// start a run, because the run would change a system file on a device the panel
 /// has not authorised.
+///
+/// The licence key is the **serial number**, not a UUID this app invents.  The
+/// panel answers UNAUTHORIZED for any identifier it has never seen, so a
+/// generated UUID could never license a device - see `SerialReader`.
 @MainActor
 final class FixFMIModel: ObservableObject {
 
@@ -28,7 +32,6 @@ final class FixFMIModel: ObservableObject {
     @Published private(set) var productType = ""
     @Published private(set) var iosVersion = ""
     @Published private(set) var serial = ""
-    @Published private(set) var deviceUUID = ""
     @Published private(set) var registration: DeviceRegistration.Result?
     @Published private(set) var checking = false
     @Published private(set) var log: [String] = []
@@ -49,8 +52,9 @@ final class FixFMIModel: ObservableObject {
         model = device.model
         productType = hardwareIdentifier()
         iosVersion = device.systemVersion
-        serial = readSerial() ?? ""
-        deviceUUID = DeviceRegistration.identifier()
+        serial = SerialReader.read { [weak self] line in
+            self?.append(line)
+        } ?? ""
         await checkRegistration()
     }
 
@@ -60,12 +64,18 @@ final class FixFMIModel: ObservableObject {
         checking = true
         defer { checking = false }
 
+        guard !serial.isEmpty else {
+            registration = .unauthorized
+            append("No serial number: the panel cannot license this device.")
+            return
+        }
+
         append("Checking registration status\u{2026}")
-        let result = await DeviceRegistration.check(identifier: deviceUUID)
+        let result = await DeviceRegistration.check(serial: serial)
         registration = result
         append(result.message)
         if case .unauthorized = result {
-            append("Copy the UUID and register it on \(DeviceRegistration.website)")
+            append("Register the serial \(serial) on \(DeviceRegistration.website)")
         }
     }
 
@@ -126,34 +136,6 @@ final class FixFMIModel: ObservableObject {
         let text = bytes.map { Character(UnicodeScalar(UInt8(bitPattern: $0))) }
         let value = String(text).trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
         return value.isEmpty ? UIDevice.current.model : value
-    }
-
-    /// The device serial, from the activation record when it is readable.
-    ///
-    /// No public API exposes the serial.  The activation record carries it, and
-    /// the record is inside a system container the container manager can open -
-    /// the same mechanism the state file uses.  A failure here is not a failure
-    /// of the run: the serial is shown for the operator's benefit, and the state
-    /// file does not depend on it.
-    private func readSerial() -> String? {
-        let candidates = [
-            "Library/Lockdown/activation_records/activation_record.plist",
-            "Library/mad/activation_records/activation_record.plist",
-        ]
-        for group in ["systemgroup.com.apple.mobileactivationd",
-                      "systemgroup.com.apple.mobilegestaltcache"] {
-            guard let container = try? ContainerAccess.resolve(identifier: group) else { continue }
-            for relative in candidates {
-                let url = URL(fileURLWithPath: container.path).appendingPathComponent(relative)
-                guard let data = try? Data(contentsOf: url),
-                      let plist = try? PropertyListSerialization.propertyList(
-                        from: data, options: [], format: nil) as? [String: Any],
-                      let serial = plist["SerialNumber"] as? String,
-                      !serial.isEmpty else { continue }
-                return serial
-            }
-        }
-        return nil
     }
 
     // MARK: - Log
