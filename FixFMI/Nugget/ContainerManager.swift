@@ -163,7 +163,9 @@ struct ContainerManager {
     /// The returned `Resolved` carries the **owned** object, because the
     /// extension belongs to it: freeing the object is what revokes the
     /// extension, so the caller holds it until the work is done.
-    func resolve(identifier: String, containerClass: ContainerAccess.ContainerClass) throws -> ContainerAccess.Resolved {
+    func resolve(identifier: String,
+                 containerClass: ContainerAccess.ContainerClass,
+                 part: ContainerAccess.ContainerPart) throws -> ContainerAccess.Resolved {
         guard let query = queryCreate() else {
             throw ContainerAccess.AccessError.queryFailed("container_query_create returned nil")
         }
@@ -188,7 +190,7 @@ struct ContainerManager {
         // Flags and part are not optional: a query without them resolves no
         // result at all, which reads exactly like "no such container".
         querySetFlags(query, containerClass.flags)
-        querySetPart(query, containerClass.part)
+        querySetPart(query, part.rawValue)
 
         guard let borrowed = queryGetSingleResult(query) else {
             throw ContainerAccess.AccessError.noContainer(identifier + describeLastError(query))
@@ -251,6 +253,7 @@ struct ContainerManager {
 
         return ContainerAccess.Resolved(path: path,
                                         containerClass: containerClass,
+                                        part: part,
                                         extended: true,
                                         route: route,
                                         handle: object)

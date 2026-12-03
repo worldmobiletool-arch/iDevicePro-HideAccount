@@ -71,8 +71,14 @@ enum SerialReader {
     /// The system group the cache lives in.
     static let group = "systemgroup.com.apple.mobilegestaltcache"
 
-    /// The cache file, relative to that group.
-    static let relativePath = "Library/Caches/com.apple.MobileGestalt.plist"
+    /// The cache file, relative to the container root.
+    ///
+    /// The query is asked for part 3, which answers with `Library/Caches`
+    /// already appended - so only the file name is joined onto the path.  Asking
+    /// for part 0 and appending the whole relative path would work too, but the
+    /// part-3 form is the one the published PoC proves, and the extension it
+    /// returns is scoped to exactly the directory the file lives in.
+    static let fileName = "com.apple.MobileGestalt.plist"
 
     // MARK: - Public API
 
@@ -99,14 +105,14 @@ enum SerialReader {
     private static func readFromCache(log: @escaping (String) -> Void) -> String? {
         let container: ContainerAccess.Resolved
         do {
-            container = try ContainerAccess.resolve(identifier: group)
+            container = try ContainerAccess.resolve(identifier: group, part: .caches)
         } catch {
             log("MobileGestalt cache unreachable: \(error.localizedDescription)")
             return nil
         }
         defer { ContainerAccess.release(container) }
 
-        let url = URL(fileURLWithPath: container.path).appendingPathComponent(relativePath)
+        let url = URL(fileURLWithPath: container.path).appendingPathComponent(fileName)
         guard let data = try? Data(contentsOf: url), !data.isEmpty else {
             log("The MobileGestalt cache could not be read.")
             return nil

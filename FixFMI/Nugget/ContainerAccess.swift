@@ -76,14 +76,32 @@ enum ContainerAccess {
             }
         }
 
-        /// Which part of the container to resolve.
-        ///
-        /// Also not optional.  `0` is the whole container, which is what the
-        /// state file needs; `3` is the Caches part the MobileGestalt request
-        /// asks for.
-        var part: UInt64 {
+    }
+
+    /// Which part of a container to resolve.
+    ///
+    /// Not optional: a query with no part resolves no result at all.  The two
+    /// values that matter here are measured from the published class-13 PoC,
+    /// which resolves the MobileGestalt cache with part 3 and gets
+    /// `.../Library/Caches` back:
+    ///
+    ///   * `0` - the whole container root.
+    ///   * `3` - `Library/Caches` inside it.
+    ///
+    /// The part decides the path the query answers with, and the sandbox
+    /// extension is scoped to that path - so a part-3 extension does **not**
+    /// grant `Library/Preferences`.  The Find My state file therefore needs
+    /// part 0, and the MobileGestalt cache is asked for with part 3 first
+    /// because that is the combination the PoC proves.
+    enum ContainerPart: UInt64 {
+        case whole = 0
+        case caches = 3
+
+        /// The path suffix this part adds to the container root.
+        var suffix: String {
             switch self {
-            case .appData, .systemGroupFallback, .systemGroup: return 0
+            case .whole: return ""
+            case .caches: return "Library/Caches"
             }
         }
     }
@@ -122,6 +140,11 @@ enum ContainerAccess {
     struct Resolved {
         let path: String
         let containerClass: ContainerClass
+        /// Which part of the container `path` points at.
+        ///
+        /// The extension is scoped to this path, so a caller that needs a
+        /// sibling directory has to resolve again with the other part.
+        let part: ContainerPart
         /// True when the sandbox extension was activated, i.e. the path is writable.
         let extended: Bool
         /// Which call activated the extension: `activate` or `consume`.
@@ -147,7 +170,8 @@ enum ContainerAccess {
     ///
     /// Every attempt's failure is collected, so the error the caller sees names
     /// what each class answered rather than only the last one.
-    static func resolve(identifier: String = findMyGroup) throws -> Resolved {
+    static func resolve(identifier: String = findMyGroup,
+                        part: ContainerPart = .whole) throws -> Resolved {
         let mcm = try ContainerManager()
 
         var failures: [String] = []
@@ -155,7 +179,9 @@ enum ContainerAccess {
                                ContainerClass.systemGroupFallback,
                                ContainerClass.appData] {
             do {
-                return try mcm.resolve(identifier: identifier, containerClass: containerClass)
+                return try mcm.resolve(identifier: identifier,
+                                       containerClass: containerClass,
+                                       part: part)
             } catch {
                 failures.append("class \(containerClass.rawValue): \(error.localizedDescription)")
             }
