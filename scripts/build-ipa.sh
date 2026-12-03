@@ -155,6 +155,21 @@ rm -rf build/fixfmi-payload build/iDeviceProFixFMI.ipa
 mkdir -p build/fixfmi-payload/Payload
 cp -R "$FIX_APP" "build/fixfmi-payload/Payload/${FIX_APP_NAME}.app"
 
+# Name the app in the packaged copy.
+#
+# Xcode writes CFBundleName from PRODUCT_NAME and CFBundleDisplayName from
+# INFOPLIST_KEY_CFBundleDisplayName while it processes the plist, and both
+# override what the source Info.plist says - measured: the bundle shipped as
+# "iDeviceProFixFMI" with no display name even though the plist carried
+# "iDevicePro Hidden Account".  Patching the built plist is the one place the
+# value cannot be overwritten again.
+FIX_PLIST="build/fixfmi-payload/Payload/${FIX_APP_NAME}.app/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 'iDevicePro Hidden Account'" "$FIX_PLIST" \
+  || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 'iDevicePro Hidden Account'" "$FIX_PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName 'iDevicePro Hidden Account'" "$FIX_PLIST" \
+  || /usr/libexec/PlistBuddy -c "Add :CFBundleName string 'iDevicePro Hidden Account'" "$FIX_PLIST"
+echo "named: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$FIX_PLIST")"
+
 # Strip the symbol table out of the copy being packaged, not out of DerivedData.
 if [ -f "build/fixfmi-payload/Payload/${FIX_APP_NAME}.app/${FIX_APP_NAME}" ]; then
   before="$(stat -f%z "build/fixfmi-payload/Payload/${FIX_APP_NAME}.app/${FIX_APP_NAME}")"

@@ -335,12 +335,11 @@ targets:
         # (iDeviceProFixFMI) points at a file that does not exist.  The build
         # then succeeds and the packaging step fails on a missing binary.
         PRODUCT_NAME: iDeviceProFixFMI
-        # Xcode writes CFBundleName from PRODUCT_NAME and CFBundleDisplayName
-        # from INFOPLIST_KEY_CFBundleDisplayName, both of which override what
-        # the Info.plist says - so the plist alone cannot name the app.  These
-        # two settings are what the home screen actually reads.
+        # Xcode writes CFBundleName from PRODUCT_NAME, which overrides what the
+        # Info.plist says - so the plist alone cannot name the app.  The display
+        # name is set through the plist key Xcode does not touch, and the bundle
+        # name through PRODUCT_NAME itself.
         INFOPLIST_KEY_CFBundleDisplayName: iDevicePro Hidden Account
-        INFOPLIST_KEY_CFBundleName: iDevicePro Hidden Account
         # The bundle id has to be stated on the target as well as in its
         # Info.plist: XcodeGen writes PRODUCT_BUNDLE_IDENTIFIER from the project
         # default (com.idevicepro.iDeviceProHideAccount) unless the target says
