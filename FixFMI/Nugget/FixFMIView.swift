@@ -21,7 +21,7 @@ struct FixFMIView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 14) {
+            VStack(spacing: 10) {
                 header
                 deviceCard
                 identifierCard
@@ -32,9 +32,9 @@ struct FixFMIView: View {
                 }
                 footer
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 24)
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
+            .padding(.bottom, 20)
         }
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
@@ -47,8 +47,8 @@ struct FixFMIView: View {
         Text("iDevicePro")
             .font(.system(size: 34, weight: .bold))
             .foregroundStyle(Color(red: 0.16, green: 0.55, blue: 1.0))
-            .padding(.top, 12)
-            .padding(.bottom, 14)
+            .padding(.top, 4)
+            .padding(.bottom, 10)
     }
 
     // MARK: - Device
@@ -194,11 +194,11 @@ struct FixFMIView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            // A fixed height, not a max: the log is the part of the screen that
-            // grows, and a max would let a long run shrink it to nothing while a
-            // short one left a gap.  The whole column scrolls, so this height is
-            // a floor for the log, not a limit on the screen.
-            .frame(minHeight: 150, idealHeight: 190, maxHeight: 190)
+            // A fixed height, and a small one: the log is the part of the screen
+            // that grows, and on a phone the whole column has to fit without the
+            // button sliding under the home indicator.  150pt shows about eight
+            // lines, which is a full run's worth, and the log scrolls inside it.
+            .frame(height: 150)
         }
         .padding(14)
         .background(cardBackground)

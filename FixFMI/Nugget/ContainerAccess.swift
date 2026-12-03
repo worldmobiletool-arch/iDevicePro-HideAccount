@@ -46,6 +46,19 @@ enum ContainerAccess {
         case appData = 7
         case systemGroupFallback = 12
         case systemGroup = 13
+
+        /// Whether this class is named by group identifiers or by a bundle id.
+        ///
+        /// The two are different setters on the query, and passing the wrong
+        /// shape is silent: the query matches nothing and every class answers
+        /// "no container was found".  A group container is named by an array of
+        /// group identifiers; an app container by its bundle identifier.
+        var isGroup: Bool {
+            switch self {
+            case .appData: return false
+            case .systemGroupFallback, .systemGroup: return true
+            }
+        }
     }
 
     /// The container this tool needs.
