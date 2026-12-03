@@ -18,9 +18,9 @@ enum AppPaths {
     /// imported there is found here without a second import step.
     static let pairingFile = documents.appendingPathComponent("pairingfile.mobiledevicepairing")
 
-    /// `<Documents>/fixfmi.log` - the run log, so a failure can be read back
+    /// `<Documents>/hiddenaccount.log` - the run log, so a failure can be read back
     /// after the app is closed.
-    static let appLog = documents.appendingPathComponent("fixfmi.log")
+    static let appLog = documents.appendingPathComponent("hiddenaccount.log")
 
     /// The app's Documents directory.
     static var documents: URL {

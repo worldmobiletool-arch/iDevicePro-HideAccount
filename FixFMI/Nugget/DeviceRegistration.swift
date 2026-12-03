@@ -108,7 +108,7 @@ enum DeviceRegistration {
         var status: String {
             switch self {
             case .authorized:
-                return "Registered. Applying Fix FMI\u{2026}"
+                return "Registered. Ready to start."
             case .unauthorized:
                 return "Not registered. Tap Copy UUID to register."
             case .networkError:

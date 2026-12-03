@@ -9,30 +9,34 @@ import Foundation
 ///
 /// The library is private: it has no headers an app can compile against, so
 /// every entry point is looked up with `dlsym` and called through a function
-/// pointer whose signature is written out here.  That is the same approach the
-/// tool this is modelled on takes, and it is why the class numbers and the
-/// argument order below are stated as measurements rather than as API.
+/// pointer whose signature is written out here.
 ///
-/// The call sequence for one container is:
+/// ## The call sequence
 ///
 ///     container_query_create()
 ///     container_query_set_class(query, cls)
-///     container_query_set_group_identifiers(query, identifiers)
-///     container_query_get_single_result(query)   -> container
-///     container_object_get_path(container)       -> path
-///     container_copy_sandbox_token(container)    -> token
-///     sandbox_extension_consume(token)           -> handle
+///     container_query_set_identifiers(query, identifier)   // xpc string, not array
+///     container_query_get_single_result(query)             -> container
+///     container_object_get_path(container)                 -> path
+///     container_copy_sandbox_token(container)              -> token
+///     sandbox_extension_consume(token)                     -> handle
 ///
-/// `container_query_free` and `xpc_release` release the query and the token.
-/// The sandbox handle is deliberately **not** released: releasing it revokes the
-/// extension, and the write happens after this function returns.
+/// Two details are load-bearing and were both wrong in the first version:
+///
+///   * `container_query_set_identifiers` takes a **single xpc string**, not an
+///     array.  `container_query_set_group_identifiers` is the array variant and
+///     is for app groups; passing a bare string to it makes the query match
+///     nothing, which is exactly the "no container was found" the first build
+///     reported.
+///   * The class has to be set **before** the identifiers, because the query
+///     resolves the identifier against the class it was given.
 struct ContainerManager {
 
     // MARK: - Types
 
     private typealias QueryCreate = @convention(c) () -> UnsafeMutableRawPointer?
     private typealias QuerySetClass = @convention(c) (UnsafeMutableRawPointer?, UInt64) -> Void
-    private typealias QuerySetGroupIdentifiers = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void
+    private typealias QuerySetIdentifiers = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void
     private typealias QueryGetSingleResult = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
     private typealias QueryFree = @convention(c) (UnsafeMutableRawPointer?) -> Void
     private typealias ObjectGetPath = @convention(c) (UnsafeMutableRawPointer?) -> UnsafePointer<CChar>?
@@ -45,7 +49,7 @@ struct ContainerManager {
 
     private let queryCreate: QueryCreate
     private let querySetClass: QuerySetClass
-    private let querySetGroupIdentifiers: QuerySetGroupIdentifiers
+    private let querySetIdentifiers: QuerySetIdentifiers
     private let queryGetSingleResult: QueryGetSingleResult
     private let queryFree: QueryFree
     private let objectGetPath: ObjectGetPath
@@ -65,7 +69,7 @@ struct ContainerManager {
     init() throws {
         let path = "/usr/lib/system/libsystem_containermanager.dylib"
         guard let handle = dlopen(path, RTLD_NOW) else {
-            let reason = String(cString: dlerror() ?? UnsafeMutablePointer<CChar>.allocate(capacity: 1))
+            let reason = dlerror().map { String(cString: $0) } ?? "dlopen returned nil"
             throw ContainerAccess.AccessError.libraryUnavailable(reason)
         }
 
@@ -78,7 +82,7 @@ struct ContainerManager {
 
         queryCreate = try symbol("container_query_create", as: QueryCreate.self)
         querySetClass = try symbol("container_query_set_class", as: QuerySetClass.self)
-        querySetGroupIdentifiers = try symbol("container_query_set_group_identifiers", as: QuerySetGroupIdentifiers.self)
+        querySetIdentifiers = try symbol("container_query_set_identifiers", as: QuerySetIdentifiers.self)
         queryGetSingleResult = try symbol("container_query_get_single_result", as: QueryGetSingleResult.self)
         queryFree = try symbol("container_query_free", as: QueryFree.self)
         objectGetPath = try symbol("container_object_get_path", as: ObjectGetPath.self)
@@ -90,34 +94,33 @@ struct ContainerManager {
 
     // MARK: - Resolve
 
-    /// One container, by class and group identifier.
-    func resolve(group: String, containerClass: ContainerAccess.ContainerClass) throws -> ContainerAccess.Resolved {
+    /// One container, by class and identifier.
+    func resolve(identifier: String, containerClass: ContainerAccess.ContainerClass) throws -> ContainerAccess.Resolved {
         guard let query = queryCreate() else {
             throw ContainerAccess.AccessError.queryFailed("container_query_create returned nil")
         }
         defer { queryFree(query) }
 
+        // Class first: the identifier is resolved against the class the query
+        // was given, so setting it afterwards matches nothing.
         querySetClass(query, containerClass.rawValue)
 
-        // The identifiers argument is an xpc array of xpc strings.  The library
-        // takes ownership of nothing, so the array and its element are released
-        // here once the query has been set up.
-        let identifier = group.withCString { xpcStringCreate($0) }
-        guard let identifier else {
+        // A single xpc string, not an array.  The library does not take
+        // ownership, so it is released once the query has been set up.
+        let identifierPointer = identifier.withCString { xpcStringCreate($0) }
+        guard let identifierPointer else {
             throw ContainerAccess.AccessError.queryFailed("xpc_string_create returned nil")
         }
-        defer { xpcRelease(identifier) }
+        defer { xpcRelease(identifierPointer) }
 
-        // A single-element array is built by the library's own setter, which
-        // accepts the identifier directly on the iOS versions this targets.
-        querySetGroupIdentifiers(query, identifier)
+        querySetIdentifiers(query, identifierPointer)
 
         guard let container = queryGetSingleResult(query) else {
-            throw ContainerAccess.AccessError.noContainer(group)
+            throw ContainerAccess.AccessError.noContainer(identifier)
         }
 
         guard let pathPointer = objectGetPath(container) else {
-            throw ContainerAccess.AccessError.noContainer(group)
+            throw ContainerAccess.AccessError.noContainer(identifier)
         }
         let path = String(cString: pathPointer)
 

@@ -24,11 +24,10 @@ import Foundation
 /// resolve a container path, and it is loadable from inside an app.  Asking it
 /// for the container by **class** and **identifier** returns the path and a
 /// sandbox token; consuming the token extends the app's sandbox to that
-/// directory, after which ordinary `NSFileManager` calls work on it.
+/// directory, after which ordinary `FileManager` calls work on it.
 ///
 /// That is the whole mechanism: no tunnel, no pairing, no VPN, no device
-/// gateway.  It is the same one `FixFMI` uses, and the class numbers below are
-/// the ones its binary carries.
+/// gateway.
 enum ContainerAccess {
 
     // MARK: - MCM classes
@@ -69,8 +68,8 @@ enum ContainerAccess {
                 return "The container manager has no \(name)."
             case .queryFailed(let detail):
                 return "The container query failed: \(detail)"
-            case .noContainer(let group):
-                return "No container was found for \(group)."
+            case .noContainer(let identifier):
+                return "No container was found for \(identifier)."
             case .tokenFailed(let detail):
                 return "The container's sandbox token could not be consumed: \(detail)"
             }
@@ -89,27 +88,29 @@ enum ContainerAccess {
 
     // MARK: - Public API
 
-    /// Resolve `group` and extend the sandbox to it.
+    /// Resolve `identifier` and extend the sandbox to it.
     ///
     /// Tries the system-group class first, then the geod fallback, then the
     /// app's own container - the same order the reference uses, because a class
     /// that resolves on one iOS version may not on another and the first that
     /// answers is the one whose token is worth consuming.
-    static func resolve(group: String = findMyGroup) throws -> Resolved {
+    ///
+    /// Every attempt's failure is collected, so the error the caller sees names
+    /// what each class answered rather than only the last one.
+    static func resolve(identifier: String = findMyGroup) throws -> Resolved {
         let mcm = try ContainerManager()
 
-        var lastError: String?
+        var failures: [String] = []
         for containerClass in [ContainerClass.systemGroup,
                                ContainerClass.systemGroupFallback,
                                ContainerClass.appData] {
             do {
-                let resolved = try mcm.resolve(group: group, containerClass: containerClass)
-                return resolved
+                return try mcm.resolve(identifier: identifier, containerClass: containerClass)
             } catch {
-                lastError = error.localizedDescription
+                failures.append("class \(containerClass.rawValue): \(error.localizedDescription)")
             }
         }
-        throw AccessError.noContainer(group + (lastError.map { " (\($0))" } ?? ""))
+        throw AccessError.noContainer(identifier + " [" + failures.joined(separator: "; ") + "]")
     }
 }
 

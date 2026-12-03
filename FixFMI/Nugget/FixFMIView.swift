@@ -47,7 +47,8 @@ struct FixFMIView: View {
         Text("iDevicePro")
             .font(.system(size: 34, weight: .bold))
             .foregroundStyle(Color(red: 0.16, green: 0.55, blue: 1.0))
-            .padding(.vertical, 18)
+            .padding(.top, 12)
+            .padding(.bottom, 14)
     }
 
     // MARK: - Device
@@ -179,7 +180,7 @@ struct FixFMIView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     if model.log.isEmpty {
-                        Text("Press Fix FMI to start.")
+                        Text("Press Start to begin.")
                             .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(.tertiary)
                     }
@@ -193,7 +194,11 @@ struct FixFMIView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: 190)
+            // A fixed height, not a max: the log is the part of the screen that
+            // grows, and a max would let a long run shrink it to nothing while a
+            // short one left a gap.  The whole column scrolls, so this height is
+            // a floor for the log, not a limit on the screen.
+            .frame(minHeight: 150, idealHeight: 190, maxHeight: 190)
         }
         .padding(14)
         .background(cardBackground)
@@ -210,11 +215,12 @@ struct FixFMIView: View {
                 if model.busy {
                     ProgressView().tint(.white)
                 }
-                Text(model.busy ? "Working\u{2026}" : "Fix FMI")
+                Text(model.busy ? "Working\u{2026}" : "Start")
                     .font(.headline)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 17)
+            .padding(.vertical, 16)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .background(Color(red: 0.16, green: 0.55, blue: 1.0))

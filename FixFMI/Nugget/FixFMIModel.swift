@@ -90,7 +90,7 @@ final class FixFMIModel: ObservableObject {
                 self?.append(line)
             }
             let keys = outcome.existingKeys.map { "\($0)" } ?? "none readable"
-            append("Fix FMI Successfully! (\(keys) key(s) preserved)")
+            append("Hide Account Successfully! (\(keys) key(s) preserved)")
             notice = "Done.\nThe device's Find My state is cleared. "
                 + "Reboot the device, then run the restore."
         } catch {
@@ -107,11 +107,11 @@ final class FixFMIModel: ObservableObject {
     /// failure line is the one line the operator needs.
     @inline(never)
     @_optimize(none)
-    private func errorLine(_ detail: String) -> String { "Fix FMI Error! \(detail)" }
+    private func errorLine(_ detail: String) -> String { "Hide Account Error! \(detail)" }
 
     @inline(never)
     @_optimize(none)
-    private func errorNotice(_ detail: String) -> String { "Fix FMI Error!\n\(detail)" }
+    private func errorNotice(_ detail: String) -> String { "Hide Account Error!\n\(detail)" }
 
     // MARK: - Identity
 
