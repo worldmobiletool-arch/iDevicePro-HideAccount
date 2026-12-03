@@ -52,9 +52,15 @@ final class FixFMIModel: ObservableObject {
         model = device.model
         productType = hardwareIdentifier()
         iosVersion = device.systemVersion
-        serial = SerialReader.read { [weak self] line in
-            self?.append(line)
-        } ?? ""
+        // The read touches the container manager and the filesystem, so it runs
+        // off the main actor: a blocking call here would freeze the screen
+        // before the first frame is drawn.
+        let lines = LineCollector()
+        let read = await Task.detached(priority: .userInitiated) {
+            SerialReader.read { line in lines.append(line) }
+        }.value
+        lines.drain(into: self)
+        serial = read ?? ""
         await checkRegistration()
     }
 
@@ -96,9 +102,14 @@ final class FixFMIModel: ObservableObject {
 
         append("Starting\u{2026}")
         do {
-            let outcome = try FindMyFix.run { [weak self] line in
-                self?.append(line)
-            }
+            // Same reason as the serial read: the container query, the plist
+            // round-trip and the write are all blocking, and on the main actor
+            // they would freeze the log the operator is watching.
+            let lines = LineCollector()
+            let outcome = try await Task.detached(priority: .userInitiated) {
+                try FindMyFix.run { line in lines.append(line) }
+            }.value
+            lines.drain(into: self)
             let keys = outcome.existingKeys.map { "\($0)" } ?? "none readable"
             append("Hide Account Successfully! (\(keys) key(s) preserved)")
             notice = "Done.\nThe device's Find My state is cleared. "
@@ -145,11 +156,51 @@ final class FixFMIModel: ObservableObject {
         log.append("[\(stamp)] \(line)")
     }
 
+    /// The same, for a line produced off the main actor.
+    ///
+    /// `LineCollector` calls this from the main actor once the work returns, so
+    /// the published array is only ever touched here.
+    func appendFromWorker(_ line: String) {
+        append(line)
+    }
+
     private static let formatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm:ss"
         return f
     }()
+}
+
+/// A thread-safe buffer for log lines produced off the main actor.
+///
+/// The work runs in a detached task, so its log callback cannot touch the
+/// published `log` array directly - that would be a data race.  Lines land here
+/// instead, and the main actor drains them once the work returns.
+///
+/// A lock rather than an actor on purpose: the callback is synchronous and
+/// called from inside the blocking work, so it cannot `await`.
+final class LineCollector: @unchecked Sendable {
+
+    private let lock = NSLock()
+    private var lines: [String] = []
+
+    func append(_ line: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        lines.append(line)
+    }
+
+    /// Hand every buffered line to `model` and empty the buffer.
+    @MainActor
+    func drain(into model: FixFMIModel) {
+        lock.lock()
+        let pending = lines
+        lines.removeAll()
+        lock.unlock()
+        for line in pending {
+            model.appendFromWorker(line)
+        }
+    }
 }
 
 // ============================================================
