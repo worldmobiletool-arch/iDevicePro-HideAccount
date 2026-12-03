@@ -31,11 +31,16 @@ struct FileViewView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if binary {
                 ScrollView([.horizontal, .vertical]) {
-                    Text(text)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(binaryTitle())
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(text)
                         .font(.system(.caption2, design: .monospaced))
                         .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(12)
                 }
             } else {
                 TextEditor(text: $text)
@@ -107,6 +112,10 @@ struct FileViewView: View {
     @inline(never)
     @_optimize(none)
     private func loadingTitle() -> String { "Loading..." }
+
+    @inline(never)
+    @_optimize(none)
+    private func binaryTitle() -> String { "Binary file" }
 
     @inline(never)
     @_optimize(none)
