@@ -75,6 +75,15 @@ enum FindMyFix {
     @_optimize(none)
     static func activeKey() -> String { "fmipActive" }
 
+    /// The log line for step 3.
+    ///
+    /// Same reason as `activeKey`: a literal that only ever reaches a log
+    /// call is a value the optimiser folds away, and a folded-away line is
+    /// a step the operator cannot see in the log.
+    @inline(never)
+    @_optimize(none)
+    static func fixingLine() -> String { "Fixing FMI\u{2026}" }
+
     /// The value written for `activeKey`.
     @inline(never)
     @_optimize(none)
@@ -142,7 +151,7 @@ enum FindMyFix {
         let existing = await read(log: log)
 
         // 3. Set the key.
-        log("Fixing FMI\u{2026}")
+        log(fixingLine())
         var values = existing ?? [:]
         let previous = values[activeKey()]
         values[activeKey()] = inactiveValue()

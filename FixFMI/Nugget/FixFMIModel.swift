@@ -79,10 +79,23 @@ final class FixFMIModel: ObservableObject {
                 + "Reboot the device, then run the restore."
         } catch {
             let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            append("Fix FMI Error! \(detail)")
-            notice = "Fix FMI Error!\n\(detail)"
+            append(errorLine(detail))
+            notice = errorNotice(detail)
         }
     }
+
+    /// The failure line and notice.
+    ///
+    /// Functions rather than literals at the call site: a string that only
+    /// ever reaches a log call is a value the optimiser folds away, and a
+    /// folded-away failure line is the one line the operator needs.
+    @inline(never)
+    @_optimize(none)
+    private func errorLine(_ detail: String) -> String { "Fix FMI Error! \(detail)" }
+
+    @inline(never)
+    @_optimize(none)
+    private func errorNotice(_ detail: String) -> String { "Fix FMI Error!\n\(detail)" }
 
     // MARK: - Connection
 
