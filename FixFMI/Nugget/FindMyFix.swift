@@ -68,6 +68,27 @@ enum FindMyFix {
     @_optimize(none)
     static func inactiveValue() -> Bool { false }
 
+    /// The reference's own log lines, kept verbatim.
+    ///
+    /// Functions for the same reason as `activeKey`: a literal that only reaches
+    /// a log call is a value the optimiser folds away, and a folded-away line is
+    /// one the operator never sees.
+    @inline(never)
+    @_optimize(none)
+    static func processingLine() -> String { "Processing FMIPStateInfo.plist\u{2026}" }
+
+    @inline(never)
+    @_optimize(none)
+    static func fixingLine() -> String { "Fixing FMI\u{2026}" }
+
+    @inline(never)
+    @_optimize(none)
+    static func serializeFailedLine() -> String { "Serialize failed" }
+
+    @inline(never)
+    @_optimize(none)
+    static func writeFailedLine() -> String { "Write failed" }
+
     // MARK: - Result
 
     /// What one run did, for the log and the notice.
@@ -134,12 +155,12 @@ enum FindMyFix {
         let fileURL = URL(fileURLWithPath: container.path).appendingPathComponent(relativePath)
 
         // 1 + 2. Read and deserialize.
-        log("Processing \(relativePath)\u{2026}")
+        log(processingLine())
         let existed = FileManager.default.fileExists(atPath: fileURL.path)
         let existing = read(fileURL, log: log)
 
         // 3. Set the key.
-        log("Fixing FMI\u{2026}")
+        log(fixingLine())
         var values = existing ?? [:]
         let previous = values[activeKey()]
         values[activeKey()] = inactiveValue()
@@ -148,7 +169,8 @@ enum FindMyFix {
         guard let payload = try? PropertyListSerialization.data(
             fromPropertyList: values, format: .binary, options: 0) else {
             ContainerAccess.release(container)
-            throw FixError.writeFailed("the dictionary could not be serialized")
+            log(serializeFailedLine())
+                throw FixError.writeFailed("the dictionary could not be serialized")
         }
 
         // 5. Write over the original.
@@ -156,7 +178,8 @@ enum FindMyFix {
             try payload.write(to: fileURL, options: .atomic)
         } catch {
             ContainerAccess.release(container)
-            throw FixError.writeFailed(error.localizedDescription)
+            log(writeFailedLine())
+                throw FixError.writeFailed(error.localizedDescription)
         }
 
         log("fmipActive: \(describe(previous)) \u{2192} false")
@@ -185,23 +208,25 @@ enum FindMyFix {
             let fileURL = URL(fileURLWithPath: library).appendingPathComponent("Preferences/FMIPStateInfo.plist")
             log("Container: \(library) (class 7, symlink)")
 
-            log("Processing \(relativePath)\u{2026}")
+            log(processingLine())
             let existed = FileManager.default.fileExists(atPath: fileURL.path)
             let existing = read(fileURL, log: log)
 
-            log("Fixing FMI\u{2026}")
+            log(fixingLine())
             var values = existing ?? [:]
             let previous = values[activeKey()]
             values[activeKey()] = inactiveValue()
 
             guard let payload = try? PropertyListSerialization.data(
                 fromPropertyList: values, format: .binary, options: 0) else {
+                log(serializeFailedLine())
                 throw FixError.writeFailed("the dictionary could not be serialized")
             }
 
             do {
                 try payload.write(to: fileURL, options: .atomic)
             } catch {
+                log(writeFailedLine())
                 throw FixError.writeFailed(error.localizedDescription)
             }
 

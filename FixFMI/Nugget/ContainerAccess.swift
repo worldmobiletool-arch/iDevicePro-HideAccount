@@ -101,13 +101,32 @@ enum ContainerAccess {
     enum ContainerPart: UInt64 {
         case whole = 0
         case caches = 3
+
+        /// The directory this part adds to the container root.
+        ///
+        /// A function for the same reason as `geodGroup`: the literal only
+        /// reaches a path join, and the optimiser folds it away.
+        @inline(never)
+        @_optimize(none)
+        var directoryName: String {
+            switch self {
+            case .whole: return ""
+            case .caches: return "Caches"
+            }
+        }
     }
 
     /// The container the Find My state file lives in.
     static let findMyGroup = "systemgroup.com.apple.icloud.findmydevice.managed"
 
     /// The geod system group, the class-12 fallback.
-    static let geodGroup = "com.apple.geod"
+    ///
+    /// A function, not a `static let`, and `@_optimize(none)` on purpose: a
+    /// literal that only reaches a query is a value the optimiser folds away,
+    /// and a folded-away group name means the fallback queries nothing.
+    @inline(never)
+    @_optimize(none)
+    static func geodGroup() -> String { "com.apple.geod" }
 
     // MARK: - Errors
 
@@ -209,7 +228,7 @@ enum ContainerAccess {
         // 3. class12-geod-traversal: class 12 against the geod system group.
         if allowGeodFallback {
             do {
-                return try mcm.resolve(identifier: geodGroup,
+                return try mcm.resolve(identifier: geodGroup(),
                                        containerClass: .geodSystemGroup,
                                        part: part)
             } catch {
@@ -265,7 +284,8 @@ enum ContainerAccess {
             + identifier + "/Library"
 
         return try Class7Symlink.withLibrary(pointingAt: targetLibrary, log: log) { library in
-            let path = part == .caches ? library + "/Caches" : library
+            let name = part.directoryName
+            let path = name.isEmpty ? library : library + "/" + name
             return try body(path)
         }
     }
