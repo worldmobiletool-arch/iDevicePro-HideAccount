@@ -172,7 +172,8 @@ enum ContainerAccess {
     ///     directory and would answer with a path the caller cannot use.
     static func resolve(identifier: String = findMyGroup,
                         part: ContainerPart = .whole,
-                        allowGeodFallback: Bool = false) throws -> Resolved {
+                        allowGeodFallback: Bool = false,
+                        log: ((String) -> Void)? = nil) throws -> Resolved {
         let mcm = try ContainerManager()
 
         var failures: [String] = []
@@ -187,7 +188,9 @@ enum ContainerAccess {
                                            part: part,
                                            partDomain: domain)
                 } catch {
-                    failures.append("class13-traversal[\(domain)]: \(error.localizedDescription)")
+                    let line = "class13-traversal[\(domain)]: \(error.localizedDescription)"
+                    failures.append(line)
+                    log?(line)
                 }
             }
         }
@@ -198,7 +201,9 @@ enum ContainerAccess {
                                    containerClass: .systemGroup,
                                    part: part)
         } catch {
-            failures.append("class13-direct: \(error.localizedDescription)")
+            let line = "class13-direct: \(error.localizedDescription)"
+            failures.append(line)
+            log?(line)
         }
 
         // 3. class12-geod-traversal: class 12 against the geod system group.
@@ -208,7 +213,9 @@ enum ContainerAccess {
                                        containerClass: .geodSystemGroup,
                                        part: part)
             } catch {
-                failures.append("class12-geod-traversal: \(error.localizedDescription)")
+                let line = "class12-geod-traversal: \(error.localizedDescription)"
+                failures.append(line)
+                log?(line)
             }
         }
 
@@ -217,8 +224,10 @@ enum ContainerAccess {
         //    return.  It is `withSymlinkedLibrary` below, and the caller that
         //    needs it uses that instead of this.
         if !AppGroup.isAvailable {
-            failures.append("class7-symlink: no app group; class7 path unavailable, "
-                            + "class13/class12 fallbacks only")
+            let line = "class7-symlink: no app group; class7 path unavailable, "
+                + "class13/class12 fallbacks only"
+            failures.append(line)
+            log?(line)
         }
 
         throw AccessError.noContainer(identifier + " [" + failures.joined(separator: "; ") + "]")

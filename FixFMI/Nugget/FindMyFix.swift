@@ -115,7 +115,8 @@ enum FindMyFix {
             // the wrong place - and the log names the path it got.
             container = try ContainerAccess.resolve(identifier: group,
                                                     part: .whole,
-                                                    allowGeodFallback: true)
+                                                    allowGeodFallback: true,
+                                                    log: log)
         } catch {
             // The reference's fourth strategy: reach the same directory through
             // the app's own group container, with Library swapped for a symlink.

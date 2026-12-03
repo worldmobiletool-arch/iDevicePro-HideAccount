@@ -69,11 +69,12 @@ final class FixFMIModel: ObservableObject {
         defer { busy = false }
 
         append("Starting\u{2026}")
+
+        // Same reason as the identifier read: the container query, the plist
+        // round-trip and the write are all blocking, and on the main actor they
+        // would freeze the log the operator is watching.
+        let lines = LineCollector()
         do {
-            // Same reason as the identifier read: the container query, the plist
-            // round-trip and the write are all blocking, and on the main actor
-            // they would freeze the log the operator is watching.
-            let lines = LineCollector()
             let outcome = try await Task.detached(priority: .userInitiated) {
                 try FindMyFix.run { line in lines.append(line) }
             }.value
@@ -84,6 +85,11 @@ final class FixFMIModel: ObservableObject {
             notice = "Done.\nThe device's Find My state is cleared. "
                 + "Reboot the device, then run the restore."
         } catch {
+            // Drain first: the work logs every step it tried, and those lines
+            // are the only record of why it failed.  Draining after the throw
+            // would lose them - measured, an earlier build showed one error line
+            // and none of the four strategy attempts.
+            lines.drain(into: self)
             let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             append(errorLine(detail))
             notice = errorNotice(detail)
