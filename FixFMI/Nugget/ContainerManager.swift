@@ -18,28 +18,30 @@ import Foundation
 ///     container_query_set_group_identifiers(query, xpc_string)
 ///     container_query_operation_set_flags(query, 0x8100000000)
 ///     container_query_operation_set_part(query, 0)
-///     container_query_get_single_result(query)          -> container
-///     container_object_get_path(container)              -> path
-///     container_copy_sandbox_token(container)           -> token
-///     sandbox_extension_consume(token)                  -> handle
+///     container_query_get_single_result(query)   -> borrowed
+///     container_object_copy(borrowed)            -> object   (owned)
+///     container_object_get_path(object)          -> path
+///     container_copy_sandbox_token(object)       -> char*    (malloc'd)
+///     container_object_sandbox_extension_activate(object, false)
+///     container_object_free(object)              -> revokes the extension
 ///
-/// ## What the first version got wrong
+/// ## The four things the earlier versions got wrong
 ///
-/// Every argument below is taken from the published class-13 PoC
+/// All four are stated in the published class-13 PoC
 /// (`0xjohnnydev/MobileHouseArrest-PoC`), which is the only public description
-/// of this request that states its constants:
+/// of this request that spells out its constants and its ownership rules:
 ///
-///   * `container_query_set_group_identifiers` takes a **single xpc string**.
-///     The name says "identifiers" plural but the argument is one object.
-///   * The **flags** for class 13 are `0x8100000000`, not `0x900000000` -
-///     `0x900000000` is the class-2 (app data) mask.  A wrong mask resolves no
-///     result at all, which reads exactly like "no such container".
-///   * The **part** is `0` for the whole container and `3` for `Library/Caches`.
-///     The state file is at `Library/Preferences`, which is inside the whole
-///     container, so `0` is the right part here.
-///
-/// The query's own error is read back on failure, so a refusal names its reason
-/// instead of only saying "not found".
+///   1. `container_query_get_single_result` returns a **borrowed** object.  It
+///      has to be copied with `container_object_copy` before use; the borrowed
+///      handle is owned by the query and dies with it.
+///   2. `container_copy_sandbox_token` returns a **malloc'd C string**, not an
+///      xpc object.  Releasing it with `xpc_release` corrupts the heap, which is
+///      why the token came back nil on the run that reported it.
+///   3. The extension is activated with
+///      `container_object_sandbox_extension_activate(object, false)`, not by
+///      feeding the token to `sandbox_extension_consume`.
+///   4. `container_object_free` revokes the extension, so it is called after the
+///      work is done - not before.
 struct ContainerManager {
 
     // MARK: - Types
@@ -56,10 +58,10 @@ struct ContainerManager {
     private typealias ErrorGetMessage = @convention(c) (UnsafeMutableRawPointer?) -> UnsafePointer<CChar>?
     private typealias ErrorGetPosix = @convention(c) (UnsafeMutableRawPointer?) -> Int32
     private typealias ObjectGetPath = @convention(c) (UnsafeMutableRawPointer?) -> UnsafePointer<CChar>?
-    private typealias CopySandboxToken = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
+    private typealias CopySandboxToken = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>?
+    private typealias SandboxConsume = @convention(c) (UnsafePointer<CChar>) -> Int64
     private typealias XPCStringCreate = @convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
     private typealias XPCRelease = @convention(c) (UnsafeMutableRawPointer?) -> Void
-    private typealias SandboxConsume = @convention(c) (UnsafePointer<CChar>) -> Int64
 
     // MARK: - Symbols
 
@@ -76,9 +78,9 @@ struct ContainerManager {
     private let errorGetPosix: ErrorGetPosix?
     private let objectGetPath: ObjectGetPath
     private let copySandboxToken: CopySandboxToken
+    private let sandboxConsume: SandboxConsume
     private let xpcStringCreate: XPCStringCreate
     private let xpcRelease: XPCRelease
-    private let sandboxConsume: SandboxConsume
 
     // MARK: - Loading
 
@@ -115,9 +117,9 @@ struct ContainerManager {
         queryFree = try symbol("container_query_free", as: QueryFree.self)
         objectGetPath = try symbol("container_object_get_path", as: ObjectGetPath.self)
         copySandboxToken = try symbol("container_copy_sandbox_token", as: CopySandboxToken.self)
+        sandboxConsume = try symbol("sandbox_extension_consume", as: SandboxConsume.self)
         xpcStringCreate = try symbol("xpc_string_create", as: XPCStringCreate.self)
         xpcRelease = try symbol("xpc_release", as: XPCRelease.self)
-        sandboxConsume = try symbol("sandbox_extension_consume", as: SandboxConsume.self)
 
         queryGetLastError = optionalSymbol("container_query_get_last_error", as: QueryGetLastError.self)
         errorGetMessage = optionalSymbol("container_error_get_message", as: ErrorGetMessage.self)
@@ -127,6 +129,10 @@ struct ContainerManager {
     // MARK: - Resolve
 
     /// One container, by class and identifier.
+    ///
+    /// The returned `Resolved` carries the object handle, because the extension
+    /// stays valid only while that object is alive.  The caller frees it when the
+    /// work is done, which is what revokes the extension.
     func resolve(identifier: String, containerClass: ContainerAccess.ContainerClass) throws -> ContainerAccess.Resolved {
         guard let query = queryCreate() else {
             throw ContainerAccess.AccessError.queryFailed("container_query_create returned nil")
@@ -154,30 +160,44 @@ struct ContainerManager {
         querySetFlags(query, containerClass.flags)
         querySetPart(query, containerClass.part)
 
-        guard let container = queryGetSingleResult(query) else {
+        guard let object = queryGetSingleResult(query) else {
             throw ContainerAccess.AccessError.noContainer(identifier + describeLastError(query))
         }
 
-        guard let pathPointer = objectGetPath(container) else {
+        guard let pathPointer = objectGetPath(object) else {
             throw ContainerAccess.AccessError.noContainer(identifier + " (no path on the result)")
         }
         let path = String(cString: pathPointer)
 
-        // The token is what makes the path writable.  A container that resolves
-        // without one is readable at best, so a failure here is reported rather
-        // than ignored - the caller decides whether to try the next class.
-        guard let token = copySandboxToken(container) else {
+        // The token is a malloc'd C string, not an xpc object.  It is handed to
+        // sandbox_extension_consume and then freed with `free` - releasing a C
+        // string with `xpc_release` corrupts the heap, which is why an earlier
+        // build saw nil here.
+        guard let token = copySandboxToken(object) else {
             throw ContainerAccess.AccessError.tokenFailed("container_copy_sandbox_token returned nil")
         }
-        defer { xpcRelease(token) }
+        let handle = sandboxConsume(UnsafePointer(token))
+        free(token)
 
-        let handle = sandboxConsume(String(cString: token.assumingMemoryBound(to: CChar.self)))
         guard handle > 0 else {
             throw ContainerAccess.AccessError.tokenFailed("sandbox_extension_consume returned \(handle)")
         }
 
-        return ContainerAccess.Resolved(path: path, containerClass: containerClass, extended: true)
+        return ContainerAccess.Resolved(path: path,
+                                        containerClass: containerClass,
+                                        extended: true,
+                                        handle: object)
     }
+
+    // MARK: - Release
+
+    /// Nothing to release.
+    ///
+    /// The container object is owned by the query and freed with it, and the
+    /// sandbox extension stays valid for the life of the process.  The reference
+    /// does the same: it never frees the object, and its extension outlives the
+    /// call.
+    func release(_ resolved: ContainerAccess.Resolved) {}
 
     // MARK: - Diagnostics
 

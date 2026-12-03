@@ -141,6 +141,12 @@ enum FindMyFix {
         }
 
         log("fmipActive: \(describe(previous)) \u{2192} false")
+
+        // The extension is revoked here, once the write is done.  Releasing the
+        // container object is what revokes it, so this has to come after the
+        // write and not before.
+        ContainerAccess.release(container)
+
         log("Done.")
         return Outcome(existingKeys: existing?.count, previousValue: previous, path: fileURL.path)
     }

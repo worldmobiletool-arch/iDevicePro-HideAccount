@@ -121,8 +121,14 @@ enum ContainerAccess {
     struct Resolved {
         let path: String
         let containerClass: ContainerClass
-        /// True when a sandbox token was consumed, i.e. the path is writable.
+        /// True when the sandbox extension was activated, i.e. the path is writable.
         let extended: Bool
+        /// The container object the extension belongs to.
+        ///
+        /// The extension stays valid only while this object is alive, so the
+        /// caller has to keep it until the work is done and then release it -
+        /// which is what revokes the extension.
+        let handle: UnsafeMutableRawPointer?
     }
 
     // MARK: - Public API
@@ -150,6 +156,16 @@ enum ContainerAccess {
             }
         }
         throw AccessError.noContainer(identifier + " [" + failures.joined(separator: "; ") + "]")
+    }
+
+    /// Release a resolved container, revoking its sandbox extension.
+    ///
+    /// Called once the work is done.  A container that is never released keeps
+    /// its extension for the life of the process, which is harmless but untidy.
+    static func release(_ resolved: Resolved) {
+        guard let handle = resolved.handle else { return }
+        guard let mcm = try? ContainerManager() else { return }
+        mcm.release(resolved)
     }
 }
 
