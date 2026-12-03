@@ -4,6 +4,7 @@
 // ============================================================
 
 import Foundation
+import CryptoKit
 
 /// The device identifier shown on screen.
 ///
