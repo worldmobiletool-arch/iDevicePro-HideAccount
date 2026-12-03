@@ -194,11 +194,16 @@ struct FixFMIView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            // A fixed height, and a small one: the log is the part of the screen
-            // that grows, and on a phone the whole column has to fit without the
-            // button sliding under the home indicator.  150pt shows about eight
-            // lines, which is a full run's worth, and the log scrolls inside it.
-            .frame(height: 150)
+            // A range, not a fixed height.
+            //
+            // The log is the one block whose content length is unknown, so it is
+            // the one block that takes the slack: 150pt is the floor (about eight
+            // lines, a full run's worth), 190pt is what it asks for on a phone
+            // that has the room, and 190pt is also the ceiling so a long run
+            // scrolls inside the card instead of pushing the Start button under
+            // the home indicator.  A fixed 150 was the earlier shape and it left
+            // a visible gap on a large screen.
+            .frame(minHeight: 150, idealHeight: 190, maxHeight: 190)
         }
         .padding(14)
         .background(cardBackground)
