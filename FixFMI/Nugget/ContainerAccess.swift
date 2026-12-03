@@ -63,14 +63,15 @@ enum ContainerAccess {
         /// The operation mask the query is asked for.
         ///
         /// Not optional: a query with no flags resolves no result at all, which
-        /// reads exactly like "no such container".  `0x900000000` is the
-        /// read/write mask the class-13 request uses; `0x8100000000` is the one
-        /// the class-12 geod request uses.
+        /// reads exactly like "no such container".  The values are the ones the
+        /// published PoCs state: `0x900000000` for a class-2 app-data container,
+        /// `0x8100000000` for the class-13 system group and its class-12 geod
+        /// fallback.  Using the class-2 mask for class 13 was the second reason
+        /// the first build found nothing.
         var flags: UInt64 {
             switch self {
             case .appData: return 0x900000000
-            case .systemGroupFallback: return 0x8100000000
-            case .systemGroup: return 0x900000000
+            case .systemGroupFallback, .systemGroup: return 0x8100000000
             }
         }
 

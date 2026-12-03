@@ -11,31 +11,35 @@ import Foundation
 /// every entry point is looked up with `dlsym` and called through a function
 /// pointer whose signature is written out here.
 ///
-/// ## The call sequence, and why each argument is what it is
+/// ## The call sequence
 ///
 ///     container_query_create()
 ///     container_query_set_class(query, 13)
-///     container_query_set_group_identifiers(query, xpc_string)   // a STRING
-///     container_query_operation_set_flags(query, 0x900000000)
+///     container_query_set_group_identifiers(query, xpc_string)
+///     container_query_operation_set_flags(query, 0x8100000000)
 ///     container_query_operation_set_part(query, 0)
-///     container_query_get_single_result(query)                   -> container
-///     container_object_get_path(container)                       -> path
-///     container_copy_sandbox_token(container)                    -> token
-///     sandbox_extension_consume(token)                           -> handle
+///     container_query_get_single_result(query)          -> container
+///     container_object_get_path(container)              -> path
+///     container_copy_sandbox_token(container)           -> token
+///     sandbox_extension_consume(token)                  -> handle
 ///
-/// Three details are load-bearing, and the first version of this file got all
-/// three wrong:
+/// ## What the first version got wrong
 ///
-///   * `container_query_set_group_identifiers` takes a **single xpc string**,
-///     not an array.  The name says "identifiers" plural but the argument is one
-///     object; passing an array makes the query match nothing.  This is the
-///     documented shape of the class-13 request in the public PoCs.
-///   * The **flags** are not optional.  `0x900000000` is the read/write
-///     operation mask the class-13 request uses; without it the query resolves
-///     no result at all.
-///   * The **part** is not optional either.  `0` is the whole container; `3` is
-///     the Caches part, which is what the MobileGestalt PoC asks for.  A query
-///     with no part set answers nothing.
+/// Every argument below is taken from the published class-13 PoC
+/// (`0xjohnnydev/MobileHouseArrest-PoC`), which is the only public description
+/// of this request that states its constants:
+///
+///   * `container_query_set_group_identifiers` takes a **single xpc string**.
+///     The name says "identifiers" plural but the argument is one object.
+///   * The **flags** for class 13 are `0x8100000000`, not `0x900000000` -
+///     `0x900000000` is the class-2 (app data) mask.  A wrong mask resolves no
+///     result at all, which reads exactly like "no such container".
+///   * The **part** is `0` for the whole container and `3` for `Library/Caches`.
+///     The state file is at `Library/Preferences`, which is inside the whole
+///     container, so `0` is the right part here.
+///
+/// The query's own error is read back on failure, so a refusal names its reason
+/// instead of only saying "not found".
 struct ContainerManager {
 
     // MARK: - Types
@@ -48,6 +52,9 @@ struct ContainerManager {
     private typealias QuerySetPart = @convention(c) (UnsafeMutableRawPointer?, UInt64) -> Void
     private typealias QueryGetSingleResult = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
     private typealias QueryFree = @convention(c) (UnsafeMutableRawPointer?) -> Void
+    private typealias QueryGetLastError = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
+    private typealias ErrorGetMessage = @convention(c) (UnsafeMutableRawPointer?) -> UnsafePointer<CChar>?
+    private typealias ErrorGetPosix = @convention(c) (UnsafeMutableRawPointer?) -> Int32
     private typealias ObjectGetPath = @convention(c) (UnsafeMutableRawPointer?) -> UnsafePointer<CChar>?
     private typealias CopySandboxToken = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
     private typealias XPCStringCreate = @convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
@@ -64,6 +71,9 @@ struct ContainerManager {
     private let querySetPart: QuerySetPart
     private let queryGetSingleResult: QueryGetSingleResult
     private let queryFree: QueryFree
+    private let queryGetLastError: QueryGetLastError?
+    private let errorGetMessage: ErrorGetMessage?
+    private let errorGetPosix: ErrorGetPosix?
     private let objectGetPath: ObjectGetPath
     private let copySandboxToken: CopySandboxToken
     private let xpcStringCreate: XPCStringCreate
@@ -74,10 +84,8 @@ struct ContainerManager {
 
     /// Load the library and resolve every entry point.
     ///
-    /// A missing symbol is reported by name rather than as a generic failure:
-    /// the set of symbols a given iOS version exports is the one thing that
-    /// decides whether this mechanism works at all, so the log has to say which
-    /// one was absent.
+    /// The error accessors are optional: they exist to explain a refusal, and a
+    /// build that lacks them should still be able to try the query.
     init() throws {
         let path = "/usr/lib/system/libsystem_containermanager.dylib"
         guard let handle = dlopen(path, RTLD_NOW) else {
@@ -89,6 +97,11 @@ struct ContainerManager {
             guard let pointer = dlsym(handle, name) else {
                 throw ContainerAccess.AccessError.symbolMissing(name)
             }
+            return unsafeBitCast(pointer, to: T.self)
+        }
+
+        func optionalSymbol<T>(_ name: String, as type: T.Type) -> T? {
+            guard let pointer = dlsym(handle, name) else { return nil }
             return unsafeBitCast(pointer, to: T.self)
         }
 
@@ -105,15 +118,15 @@ struct ContainerManager {
         xpcStringCreate = try symbol("xpc_string_create", as: XPCStringCreate.self)
         xpcRelease = try symbol("xpc_release", as: XPCRelease.self)
         sandboxConsume = try symbol("sandbox_extension_consume", as: SandboxConsume.self)
+
+        queryGetLastError = optionalSymbol("container_query_get_last_error", as: QueryGetLastError.self)
+        errorGetMessage = optionalSymbol("container_error_get_message", as: ErrorGetMessage.self)
+        errorGetPosix = optionalSymbol("container_error_get_posix_errno", as: ErrorGetPosix.self)
     }
 
     // MARK: - Resolve
 
     /// One container, by class and identifier.
-    ///
-    /// The setter is chosen by class: a group container is named through the
-    /// group setter, an app container through the plain one.  Both take a single
-    /// xpc string.
     func resolve(identifier: String, containerClass: ContainerAccess.ContainerClass) throws -> ContainerAccess.Resolved {
         guard let query = queryCreate() else {
             throw ContainerAccess.AccessError.queryFailed("container_query_create returned nil")
@@ -142,11 +155,11 @@ struct ContainerManager {
         querySetPart(query, containerClass.part)
 
         guard let container = queryGetSingleResult(query) else {
-            throw ContainerAccess.AccessError.noContainer(identifier)
+            throw ContainerAccess.AccessError.noContainer(identifier + describeLastError(query))
         }
 
         guard let pathPointer = objectGetPath(container) else {
-            throw ContainerAccess.AccessError.noContainer(identifier)
+            throw ContainerAccess.AccessError.noContainer(identifier + " (no path on the result)")
         }
         let path = String(cString: pathPointer)
 
@@ -164,6 +177,25 @@ struct ContainerManager {
         }
 
         return ContainerAccess.Resolved(path: path, containerClass: containerClass, extended: true)
+    }
+
+    // MARK: - Diagnostics
+
+    /// The query's own error, as a suffix for the failure message.
+    ///
+    /// Empty when the library does not export the accessors, so the message
+    /// degrades to what it was rather than to a wrong reason.
+    private func describeLastError(_ query: UnsafeMutableRawPointer) -> String {
+        guard let queryGetLastError, let error = queryGetLastError(query) else { return "" }
+        var parts: [String] = []
+        if let errorGetMessage, let message = errorGetMessage(error) {
+            parts.append(String(cString: message))
+        }
+        if let errorGetPosix {
+            let code = errorGetPosix(error)
+            if code != 0 { parts.append("posix \(code)") }
+        }
+        return parts.isEmpty ? "" : " (" + parts.joined(separator: ", ") + ")"
     }
 }
 
