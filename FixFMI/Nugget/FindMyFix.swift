@@ -108,7 +108,14 @@ enum FindMyFix {
         log("Opening the Find My container\u{2026}")
         let container: ContainerAccess.Resolved
         do {
-            container = try ContainerAccess.resolve(identifier: group, part: .whole)
+            // The geod fallback is on, as in the reference: when the Find My
+            // group itself refuses, class 12 against com.apple.geod is the next
+            // thing the reference tries.  It answers with a different directory,
+            // so the write below fails loudly rather than silently landing in
+            // the wrong place - and the log names the path it got.
+            container = try ContainerAccess.resolve(identifier: group,
+                                                    part: .whole,
+                                                    allowGeodFallback: true)
         } catch {
             throw FixError.noContainer(error.localizedDescription)
         }
