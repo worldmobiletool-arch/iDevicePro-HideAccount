@@ -109,7 +109,7 @@ struct FixFMIView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .textSelection(.enabled)
 
-            smallButton("Copy UUID") {
+            smallButton(copyTitle()) {
                 UIPasteboard.general.string = model.identifier
             }
         }
@@ -117,6 +117,15 @@ struct FixFMIView: View {
         .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
+
+    /// The copy button's title.
+    ///
+    /// A function, not a literal at the call site, and `@_optimize(none)` on
+    /// purpose: a short literal that only reaches a button label is a value the
+    /// optimiser folds away, and a folded-away title is a blank button.
+    @inline(never)
+    @_optimize(none)
+    private func copyTitle() -> String { "Copy UUID" }
 
     private func smallButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {

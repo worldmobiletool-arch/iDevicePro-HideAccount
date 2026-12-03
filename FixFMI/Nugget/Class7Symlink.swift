@@ -43,10 +43,20 @@ enum Class7Symlink {
     // MARK: - Names
 
     /// Where the real `Library` is moved to during the swap.
-    static let backupName = "Library.bq_orig"
+    ///
+    /// A function, not a `static let`, and `@_optimize(none)` on purpose: a
+    /// literal that only ever reaches a path join is a value the optimiser folds
+    /// away, and a folded-away backup name means the swap has nowhere to put the
+    /// real directory.  Measured - an earlier build shipped without this string
+    /// anywhere in its binary.
+    @inline(never)
+    @_optimize(none)
+    static func backupName() -> String { "Library.bq_orig" }
 
     /// The directory that is swapped.
-    static let libraryName = "Library"
+    @inline(never)
+    @_optimize(none)
+    static func libraryName() -> String { "Library" }
 
     // MARK: - Errors
 
@@ -103,8 +113,8 @@ enum Class7Symlink {
         defer { ContainerAccess.release(container) }
 
         let root = container.path
-        let library = root + "/" + libraryName
-        let backup = root + "/" + backupName
+        let library = root + "/" + libraryName()
+        let backup = root + "/" + backupName()
         let fm = FileManager.default
 
         // 0. Recover from a run that died mid-swap.
