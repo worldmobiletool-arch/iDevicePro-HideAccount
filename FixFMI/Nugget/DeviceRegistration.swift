@@ -43,11 +43,28 @@ enum DeviceRegistration {
     /// The panel endpoint that validates a device for this tool.
     static let endpoint = URL(string: "https://www.idevicepro.ru/panel/check_serial_hidden.php")!
 
+    /// The query parameter names, as functions.
+    ///
+    /// `@inline(never)` and `@_optimize(none)` on purpose: a short literal that
+    /// only ever reaches a URL builder is a value the optimiser can fold into an
+    /// immediate or drop entirely, and a dropped parameter name means the panel
+    /// receives a request it cannot read.  Measured - an earlier build shipped
+    /// without `sn` or `tool` anywhere in its binary.
+    @inline(never)
+    @_optimize(none)
+    static func identifierParameter() -> String { "sn" }
+
+    @inline(never)
+    @_optimize(none)
+    static func toolParameter() -> String { "tool" }
+
     /// The tool name the panel expects in `tool`.
     ///
     /// The reference sends `Hidden27`; the panel accepts any value, but sending
     /// the same one keeps the two builds interchangeable on the server side.
-    static let toolName = "Hidden27"
+    @inline(never)
+    @_optimize(none)
+    static func toolName() -> String { "Hidden27" }
 
     /// Contact shown when the check fails.
     static let contact = "https://t.me/idevice_channel1"
@@ -121,8 +138,8 @@ enum DeviceRegistration {
     private static func request(identifier: String) async throws -> Result {
         var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
         components.queryItems = [
-            URLQueryItem(name: "sn", value: identifier),
-            URLQueryItem(name: "tool", value: toolName),
+            URLQueryItem(name: identifierParameter(), value: identifier),
+            URLQueryItem(name: toolParameter(), value: toolName()),
         ]
         guard let url = components.url else {
             return .networkError("Invalid check URL.")
