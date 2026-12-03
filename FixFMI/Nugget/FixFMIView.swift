@@ -4,52 +4,50 @@
 // ============================================================
 
 import SwiftUI
-import Minimuxer
+import UIKit
 
 /// The one screen.
 ///
-/// Layout follows the tool's job: the device it is about to change, the log of
-/// what it did, and the button that starts it.  Nothing else - a second button
-/// or a settings page would only be a way to run the same five steps with less
-/// clarity about which one ran.
+/// Layout follows the tool's job: the device it is about to change, the
+/// identifier the panel knows it by, the log of what it did, and the button that
+/// starts it.  Nothing else.
+///
+/// The whole screen scrolls as one column, so a long log never pushes the button
+/// off the bottom and a short one never leaves a gap: the log has a fixed
+/// height, and everything above and below it is sized by its content.
 struct FixFMIView: View {
 
     @StateObject private var model = FixFMIModel()
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    header
-                    deviceCard
-                    logCard
-                    actionButton
-                    if let notice = model.notice {
-                        noticeCard(notice)
-                    }
-                    footer
+        ScrollView {
+            VStack(spacing: 14) {
+                header
+                deviceCard
+                identifierCard
+                logCard
+                actionButton
+                if let notice = model.notice {
+                    noticeCard(notice)
                 }
-                .padding(16)
+                footer
             }
-            .background(Color(.systemGroupedBackground))
-            .navigationBarTitleDisplayMode(.inline)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
         }
+        .background(Color.black.ignoresSafeArea())
+        .preferredColorScheme(.dark)
         .task { await model.refresh() }
     }
 
     // MARK: - Header
 
     private var header: some View {
-        VStack(spacing: 6) {
-            Text("iDevicePro")
-                .font(.system(size: 30, weight: .bold))
-                .foregroundStyle(.tint)
-            Text("Fix FMI \u{2014} clears the device's Find My state so a restore is accepted.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .padding(.top, 8)
+        Text("iDevicePro")
+            .font(.system(size: 34, weight: .bold))
+            .foregroundStyle(Color(red: 0.16, green: 0.55, blue: 1.0))
+            .padding(.vertical, 18)
     }
 
     // MARK: - Device
@@ -57,29 +55,118 @@ struct FixFMIView: View {
     private var deviceCard: some View {
         VStack(spacing: 0) {
             row("Model", model.model)
-            Divider().padding(.leading, 16)
+            divider
             row("Product Type", model.productType)
-            Divider().padding(.leading, 16)
+            divider
             row("iOS Version", model.iosVersion)
-            Divider().padding(.leading, 16)
+            divider
             row("Serial Number", model.serial)
         }
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func row(_ title: String, _ value: String) -> some View {
-        HStack {
+        HStack(spacing: 12) {
             Text(title)
                 .foregroundStyle(.secondary)
-            Spacer()
+                .lineLimit(1)
+            Spacer(minLength: 8)
             Text(value.isEmpty ? "\u{2014}" : value)
                 .foregroundStyle(.primary)
-                .multilineTextAlignment(.trailing)
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
         .font(.subheadline)
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 13)
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.08))
+            .frame(height: 1)
+            .padding(.leading, 16)
+    }
+
+    // MARK: - Identifier
+
+    private var identifierCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Unique ID for this device")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+
+            Text(model.deviceUUID)
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(Color(red: 0.17, green: 0.17, blue: 0.18))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .textSelection(.enabled)
+
+            HStack(spacing: 8) {
+                smallButton("Copy UUID") {
+                    UIPasteboard.general.string = model.deviceUUID
+                }
+                smallButton("Check Again") {
+                    Task { await model.checkRegistration() }
+                }
+            }
+
+            if let registration = model.registration {
+                statusLine(registration)
+            } else if model.checking {
+                statusLine(.networkError(""))
+            }
+        }
+        .padding(14)
+        .background(cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func smallButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 11)
+        }
+        .buttonStyle(.plain)
+        .background(Color(red: 0.17, green: 0.17, blue: 0.18))
+        .foregroundStyle(Color(red: 0.16, green: 0.55, blue: 1.0))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func statusLine(_ registration: DeviceRegistration.Result) -> some View {
+        let (text, colour): (String, Color) = {
+            if model.checking { return ("Checking registration\u{2026}", .orange) }
+            switch registration {
+            case .authorized:
+                return (registration.status, .green)
+            case .unauthorized:
+                return (registration.status, .red)
+            case .networkError:
+                return (registration.status, .orange)
+            }
+        }()
+
+        return HStack(spacing: 8) {
+            Circle()
+                .fill(colour)
+                .frame(width: 7, height: 7)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(colour)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(colour.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     // MARK: - Log
@@ -90,22 +177,26 @@ struct FixFMIView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             ScrollView {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     if model.log.isEmpty {
                         Text("Press Fix FMI to start.")
+                            .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(.tertiary)
                     }
                     ForEach(Array(model.log.enumerated()), id: \.offset) { _, line in
                         Text(line)
                             .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(minHeight: 160, maxHeight: 260, alignment: .top)
+            .frame(height: 190)
         }
         .padding(14)
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
@@ -123,11 +214,14 @@ struct FixFMIView: View {
                     .font(.headline)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
+            .padding(.vertical, 17)
         }
-        .buttonStyle(.borderedProminent)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .disabled(model.busy)
+        .buttonStyle(.plain)
+        .background(Color(red: 0.16, green: 0.55, blue: 1.0))
+        .foregroundStyle(.white)
+        .clipShape(Capsule())
+        .disabled(!model.canRun)
+        .opacity(model.canRun ? 1 : 0.45)
     }
 
     // MARK: - Notice
@@ -139,9 +233,10 @@ struct FixFMIView: View {
             Text(text)
                 .font(.footnote)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
@@ -153,8 +248,14 @@ struct FixFMIView: View {
             Text("www.idevicepro.ru")
         }
         .font(.footnote)
-        .foregroundStyle(.tint)
+        .foregroundStyle(Color(red: 0.16, green: 0.55, blue: 1.0))
         .padding(.top, 4)
+    }
+
+    // MARK: - Style
+
+    private var cardBackground: Color {
+        Color(red: 0.11, green: 0.11, blue: 0.12)
     }
 }
 

@@ -4,9 +4,8 @@
 // ============================================================
 
 import Foundation
-import Minimuxer
 
-/// Clears the device's Find My state, the way `FixFMI` does it.
+/// Clears the device's Find My state file.
 ///
 /// ## The file
 ///
@@ -16,12 +15,9 @@ import Minimuxer
 ///
 /// The key is `fmipActive`.  While it is `true` the restore daemon refuses every
 /// restore with `MBErrorDomain/211` - "Find My iPhone must be disabled before
-/// restoring" - and it refuses before it looks at the backup at all (measured:
-/// every invalid manifest answers 205, only a valid one answers 211).
+/// restoring" - and it refuses before it looks at the backup at all.
 ///
-/// ## The sequence, step for step
-///
-/// `FixFMI` does five things, and this does the same five in the same order:
+/// ## The five steps
 ///
 ///   1. read `FMIPStateInfo.plist`
 ///   2. deserialize it as a dictionary
@@ -34,60 +30,43 @@ import Minimuxer
 /// changing one key in it.  When the read fails the file is still written from
 /// the minimal dictionary, and the log says which of the two happened.
 ///
-/// ## How it reaches the path
+/// ## No tunnel, no pairing, no VPN
 ///
-/// The app's own sandbox cannot see `/private/var/containers/Shared/SystemGroup`.
-/// `FixFMI` gets there by `dlopen`ing `libsystem_containermanager.dylib` and
-/// querying the container by class.  This app already ships the AirTraffic
-/// escape (`Airlift`), which writes as the media daemon and reaches the same
-/// path, so that is what is used here - one mechanism, already verified, instead
-/// of a second container-query implementation.
+/// The path is reached through the container manager (`ContainerAccess`), which
+/// resolves the system group by class and hands back a sandbox token.  Consuming
+/// that token extends this app's sandbox to the directory, after which ordinary
+/// `FileManager` calls work on it.  Nothing here talks to the device over a
+/// tunnel, so nothing here needs a pairing record or a VPN to be up.
 enum FindMyFix {
 
     // MARK: - Paths
 
-    static let directory =
-        "/private/var/containers/Shared/SystemGroup/"
-        + "systemgroup.com.apple.icloud.findmydevice.managed/Library/Preferences"
+    /// The container the state file lives in.
+    static let group = "systemgroup.com.apple.icloud.findmydevice.managed"
 
-    static let file = "FMIPStateInfo.plist"
-
-    static var fullPath: String { directory + "/" + file }
+    /// The file, relative to that container.
+    static let relativePath = "Library/Preferences/FMIPStateInfo.plist"
 
     /// The key the restore daemon reads.
     ///
-    /// A function, not a `static let`, and `@inline(never)` on purpose.
-    ///
-    /// A constant that is only ever read while building a log line is a
-    /// value the optimiser can fold into the call site and then drop from
-    /// the binary - measured: the first build of this app shipped without
-    /// the literal `fmipActive` anywhere in it, which means the file would
-    /// have been written with a key the daemon does not read.  A function
-    /// the optimiser is told not to inline keeps its return value in the
-    /// binary, and the value is what the plist is keyed by.
-    /// `@_optimize(none)` as well as `@inline(never)`: the inliner is not the
-    /// only pass that can fold this.  A function whose body is one literal
-    /// return is a candidate for constant propagation at the SIL level, which
-    /// runs before inlining and does not consult `@inline`.  Turning the
-    /// optimiser off for the function is what keeps the literal in the binary
-    /// - measured twice: the first two builds shipped without it.
+    /// A function, not a `static let`, and `@_optimize(none)` on purpose: a
+    /// constant that only ever reaches a log line is a value the optimiser folds
+    /// away, and a folded-away key means the file is written with a key the
+    /// daemon does not read.  Measured - the first builds shipped without the
+    /// literal anywhere in the binary.
     @inline(never)
     @_optimize(none)
     static func activeKey() -> String { "fmipActive" }
-
-    /// The log line for step 3.
-    ///
-    /// Same reason as `activeKey`: a literal that only ever reaches a log
-    /// call is a value the optimiser folds away, and a folded-away line is
-    /// a step the operator cannot see in the log.
-    @inline(never)
-    @_optimize(none)
-    static func fixingLine() -> String { "Fixing FMI\u{2026}" }
 
     /// The value written for `activeKey`.
     @inline(never)
     @_optimize(none)
     static func inactiveValue() -> Bool { false }
+
+    /// The log line for step 3.
+    @inline(never)
+    @_optimize(none)
+    static func fixingLine() -> String { "Fixing FMI\u{2026}" }
 
     // MARK: - Result
 
@@ -95,26 +74,25 @@ enum FindMyFix {
     struct Outcome {
         /// Keys the file carried before the edit, or nil when it could not be read.
         let existingKeys: Int?
-        /// Whether the write was accepted by the escape.
-        let wrote: Bool
         /// The value the key had before, when it was readable.
         let previousValue: Any?
+        /// Where the file was written.
+        let path: String
     }
 
     // MARK: - Errors
 
     enum FixError: LocalizedError {
-        case noPairingRecord
-        case unsupported(String)
+        case noContainer(String)
+        case readFailed(String)
         case writeFailed(String)
 
         var errorDescription: String? {
             switch self {
-            case .noPairingRecord:
-                return "This needs the pairing record and none is stored. "
-                    + "Import one on the home page first."
-            case .unsupported(let why):
-                return why
+            case .noContainer(let detail):
+                return "The Find My container could not be opened. \(detail)"
+            case .readFailed(let detail):
+                return "The state file could not be read: \(detail)"
             case .writeFailed(let detail):
                 return "The state file could not be written: \(detail)"
             }
@@ -123,32 +101,25 @@ enum FindMyFix {
 
     // MARK: - Public API
 
-    static func isAvailable(deviceVersion: String, buildVersion: String) -> Bool {
-        Airlift.isSupported(deviceVersion: deviceVersion, buildVersion: buildVersion)
-    }
-
-    static func unavailableReason(deviceVersion: String, buildVersion: String) -> String {
-        Airlift.unsupportedReason(deviceVersion: deviceVersion, buildVersion: buildVersion)
-    }
-
     /// Run the five steps.
     ///
-    /// - Parameters:
-    ///   - pairingPath: the stored pairing record the escape dials with.
-    ///   - log: receives one short line per step.
-    static func run(pairingPath: String, log: @escaping (String) -> Void) async throws -> Outcome {
-        guard FileManager.default.fileExists(atPath: pairingPath) else {
-            throw FixError.noPairingRecord
+    /// - Parameter log: receives one short line per step.
+    static func run(log: @escaping (String) -> Void) throws -> Outcome {
+        // 0. Reach the container.  This is the step that replaces the tunnel.
+        log("Opening the Find My container\u{2026}")
+        let container: ContainerAccess.Resolved
+        do {
+            container = try ContainerAccess.resolve(group: group)
+        } catch {
+            throw FixError.noContainer(error.localizedDescription)
         }
+        log("Container: \(container.path) (class \(container.containerClass.rawValue))")
 
-        let identity = await DeviceIdentity.read()
-        let reason = unavailableReason(deviceVersion: identity.version,
-                                       buildVersion: identity.buildVersion)
-        guard reason.isEmpty else { throw FixError.unsupported(reason) }
+        let fileURL = URL(fileURLWithPath: container.path).appendingPathComponent(relativePath)
 
         // 1 + 2. Read and deserialize.
-        log("Processing \(file)\u{2026}")
-        let existing = await read(log: log)
+        log("Processing \(relativePath)\u{2026}")
+        let existing = read(fileURL, log: log)
 
         // 3. Set the key.
         log(fixingLine())
@@ -163,53 +134,44 @@ enum FindMyFix {
         }
 
         // 5. Write over the original.
-        let stage = FileManager.default.temporaryDirectory
-            .appendingPathComponent("fixfmi-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: stage) }
-        try payload.write(to: stage.appendingPathComponent(file))
-
         do {
-            try await Airlift.writeDir(pairingPath: pairingPath,
-                                       sourceDir: stage.path,
-                                       targetDir: directory)
+            try payload.write(to: fileURL, options: .atomic)
         } catch {
             throw FixError.writeFailed(error.localizedDescription)
         }
 
         log("fmipActive: \(describe(previous)) \u{2192} false")
         log("Done.")
-        return Outcome(existingKeys: existing?.count, wrote: true, previousValue: previous)
+        return Outcome(existingKeys: existing?.count, previousValue: previous, path: fileURL.path)
     }
 
     // MARK: - Reading
 
     /// Step 1 and 2: the file's current dictionary, or nil when unreadable.
     ///
-    /// `Airlift` only writes, so the read goes through the gateway's AFC.  That
-    /// AFC is the sandboxed one and a system-group path is exactly what it is
-    /// most likely to refuse, which is why a refusal is reported rather than
-    /// treated as a failure of the run.
-    private static func read(log: @escaping (String) -> Void) async -> [String: Any]? {
-        guard let gateway = Minimuxer.shared().ideviceGateway else {
-            log("Cannot read \(file): the device gateway is not running.")
+    /// A refusal is reported rather than treated as a failure of the run: the
+    /// file may legitimately be absent on a device that never had Find My on,
+    /// and in that case the minimal dictionary is the right thing to write.
+    private static func read(_ url: URL, log: @escaping (String) -> Void) -> [String: Any]? {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            log("The state file does not exist yet; it will be created.")
             return nil
         }
         do {
-            let data = try await gateway.afcRead(path: fullPath)
+            let data = try Data(contentsOf: url)
             guard !data.isEmpty else {
-                log("Cannot read \(file): the file is empty.")
+                log("The state file is empty; it will be written fresh.")
                 return nil
             }
-            guard let plist = try? PropertyListSerialization.propertyList(
+            guard let plist = try PropertyListSerialization.propertyList(
                 from: data, options: [], format: nil) as? [String: Any] else {
-                log("Invalid plist dictionary in \(file).")
+                log("Invalid plist dictionary in the state file; it will be written fresh.")
                 return nil
             }
-            log("Read \(plist.count) key(s) from \(file).")
+            log("Read \(plist.count) key(s) from the state file.")
             return plist
         } catch {
-            log("Cannot read \(file): \(error.localizedDescription)")
+            log("Cannot read the state file: \(error.localizedDescription)")
             return nil
         }
     }

@@ -1,0 +1,118 @@
+// ============================================================
+// iDevicePro TEAM
+// DEVELOPER: SHERZOD99
+// ============================================================
+
+import Foundation
+
+/// Reaches the Find My state file through the container manager.
+///
+/// ## Why this and not a tunnel
+///
+/// The file lives in a **system group container**:
+///
+///     /private/var/containers/Shared/SystemGroup/
+///         systemgroup.com.apple.icloud.findmydevice.managed/
+///         Library/Preferences/FMIPStateInfo.plist
+///
+/// The app's own sandbox cannot see that path, and reaching it over a tunnel
+/// needs a pairing record, a VPN and a running device gateway - three things
+/// that can each be missing, and all three of which the tool this is modelled on
+/// does without.
+///
+/// `libsystem_containermanager.dylib` is the library the system itself uses to
+/// resolve a container path, and it is loadable from inside an app.  Asking it
+/// for the container by **class** and **identifier** returns the path and a
+/// sandbox token; consuming the token extends the app's sandbox to that
+/// directory, after which ordinary `NSFileManager` calls work on it.
+///
+/// That is the whole mechanism: no tunnel, no pairing, no VPN, no device
+/// gateway.  It is the same one `FixFMI` uses, and the class numbers below are
+/// the ones its binary carries.
+enum ContainerAccess {
+
+    // MARK: - MCM classes
+
+    /// The container classes `container_query_set_class` accepts.
+    ///
+    /// Measured from the tool this is modelled on, which tries them in this
+    /// order and keeps the first that resolves:
+    ///
+    ///   * `13` - system group.  This is the one the Find My state file lives in.
+    ///   * `12` - the geod system group, used as a fallback because it is a
+    ///     system group the app can usually reach.
+    ///   * `7`  - the app's own data container, the only one that needs no
+    ///     token at all.
+    enum ContainerClass: UInt64 {
+        case appData = 7
+        case systemGroupFallback = 12
+        case systemGroup = 13
+    }
+
+    /// The container this tool needs.
+    static let findMyGroup = "systemgroup.com.apple.icloud.findmydevice.managed"
+
+    // MARK: - Errors
+
+    enum AccessError: LocalizedError {
+        case libraryUnavailable(String)
+        case symbolMissing(String)
+        case queryFailed(String)
+        case noContainer(String)
+        case tokenFailed(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .libraryUnavailable(let detail):
+                return "The container manager could not be loaded: \(detail)"
+            case .symbolMissing(let name):
+                return "The container manager has no \(name)."
+            case .queryFailed(let detail):
+                return "The container query failed: \(detail)"
+            case .noContainer(let group):
+                return "No container was found for \(group)."
+            case .tokenFailed(let detail):
+                return "The container's sandbox token could not be consumed: \(detail)"
+            }
+        }
+    }
+
+    // MARK: - Result
+
+    /// A resolved container: its path on disk, and whether the app may write it.
+    struct Resolved {
+        let path: String
+        let containerClass: ContainerClass
+        /// True when a sandbox token was consumed, i.e. the path is writable.
+        let extended: Bool
+    }
+
+    // MARK: - Public API
+
+    /// Resolve `group` and extend the sandbox to it.
+    ///
+    /// Tries the system-group class first, then the geod fallback, then the
+    /// app's own container - the same order the reference uses, because a class
+    /// that resolves on one iOS version may not on another and the first that
+    /// answers is the one whose token is worth consuming.
+    static func resolve(group: String = findMyGroup) throws -> Resolved {
+        let mcm = try ContainerManager()
+
+        var lastError: String?
+        for containerClass in [ContainerClass.systemGroup,
+                               ContainerClass.systemGroupFallback,
+                               ContainerClass.appData] {
+            do {
+                let resolved = try mcm.resolve(group: group, containerClass: containerClass)
+                return resolved
+            } catch {
+                lastError = error.localizedDescription
+            }
+        }
+        throw AccessError.noContainer(group + (lastError.map { " (\($0))" } ?? ""))
+    }
+}
+
+// ============================================================
+// iDevicePro TEAM DEVELOPER (SHERZOD99)
+// ============================================================
