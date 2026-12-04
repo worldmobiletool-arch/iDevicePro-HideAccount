@@ -333,6 +333,84 @@ struct ContainerManager {
                                         handle: handle)
     }
 
+    // MARK: - Flag sweep
+
+    /// Try every flag/part combination until one yields a sandbox token.
+    ///
+    /// The token is what grants write, and it only appears when the query asked
+    /// for the right operation.  `0x8100000000` - the mask the reference carries
+    /// - returns nil on this iOS version, so the mask is swept instead of
+    /// guessed.  Each attempt is a fresh query; the first that answers wins.
+    ///
+    /// - Returns: the resolved container, or nil when no combination answered.
+    func sweepForToken(identifier: String,
+                       containerClass: ContainerAccess.ContainerClass,
+                       log: @escaping (String) -> Void) -> ContainerAccess.Resolved? {
+        for flags in Self.flagCandidates {
+            for part in Self.partCandidates {
+                guard let query = queryCreate() else { continue }
+                defer { queryFree(query) }
+
+                querySetClass(query, containerClass.rawValue)
+
+                let string = identifier.withCString { xpcStringCreate($0) }
+                guard let string else { continue }
+                defer { xpcRelease(string) }
+
+                if containerClass.isGroup {
+                    querySetGroupIdentifiers(query, string)
+                } else {
+                    querySetIdentifiers(query, string)
+                }
+
+                querySetFlags(query, flags)
+                querySetPart(query, part)
+
+                guard let result = queryGetSingleResult(query) else { continue }
+                guard let pathPointer = objectGetPath(result) else { continue }
+                let path = Self.normalize(String(cString: pathPointer))
+
+                // The token is the whole point of the sweep.
+                guard let token = copySandboxToken(result), token.pointee != 0 else {
+                    continue
+                }
+                let handle = sandboxConsume(UnsafePointer(token))
+                free(token)
+                guard handle > 0 else { continue }
+
+                log("sweep: flags=\(String(flags, radix: 16)) part=\(part) -> token")
+                let partValue = ContainerAccess.ContainerPart(rawValue: part) ?? .whole
+                return ContainerAccess.Resolved(path: path,
+                                                containerClass: containerClass,
+                                                part: partValue,
+                                                route: "sweep",
+                                                handle: handle)
+            }
+        }
+        return nil
+    }
+
+    /// The operation masks to try, most likely first.
+    ///
+    /// `0x8100000000` is the reference's own mask and is tried first; the rest
+    /// are the neighbouring values, because the mask is a bitfield and the write
+    /// bit is one of them.
+    static let flagCandidates: [UInt64] = [
+        0x8100000000,
+        0x8000000000,
+        0x8200000000,
+        0x8300000000,
+        0x8400000000,
+        0x8800000000,
+        0x9000000000,
+        0x900000000,
+        0x100000000,
+        0x0,
+    ]
+
+    /// The parts to try: the whole container, then its numbered parts.
+    static let partCandidates: [UInt64] = [0, 1, 2, 3]
+
     // MARK: - Release
 
     /// Close the extension.

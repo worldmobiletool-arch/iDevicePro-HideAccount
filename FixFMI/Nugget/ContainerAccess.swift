@@ -241,7 +241,18 @@ enum ContainerAccess {
             }
         }
 
-        // 4. class7-symlink is not a resolve: it is a swap that has to stay in
+        // 4. The flag sweep: the token is what grants write, and it only appears
+        //    when the query asked for the right operation.  The reference's mask
+        //    returns nil on this iOS version, so the mask is swept instead of
+        //    guessed.  This is the last resort before giving up.
+        if let swept = mcm.sweepForToken(identifier: identifier,
+                                         containerClass: .systemGroup,
+                                         log: { log?($0) }) {
+            return swept
+        }
+        log?("sweep: no flag/part combination produced a token")
+
+        // 5. class7-symlink is not a resolve: it is a swap that has to stay in
         //    place while the caller works, so it cannot hand back a path and
         //    return.  It is `withSymlinkedLibrary` below, and the caller that
         //    needs it uses that instead of this.
