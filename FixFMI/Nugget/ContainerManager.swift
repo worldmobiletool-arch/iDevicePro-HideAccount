@@ -263,8 +263,15 @@ struct ContainerManager {
         var route = ""
         var detail = "no route could activate the extension"
 
-        if let objectActivate, objectActivate(result, false) {
-            route = "activate"
+        // The second argument is the "writable" flag: false grants read only,
+        // which is what the device log showed - the file was read and the write
+        // was refused.  true is tried first, false as the fallback.
+        if let objectActivate {
+            if objectActivate(result, true) {
+                route = "activate-rw"
+            } else if objectActivate(result, false) {
+                route = "activate-ro"
+            }
         }
 
         if route.isEmpty {

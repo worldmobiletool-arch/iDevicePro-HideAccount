@@ -173,13 +173,25 @@ enum FindMyFix {
                 throw FixError.writeFailed("the dictionary could not be serialized")
         }
 
-        // 5. Write over the original.
+        // 5. Back the original up, then write over it.
+        //
+        // The backup is not decoration: the class-13 extension is read-only on
+        // this iOS version, so the write can fail, and a failed write must leave
+        // the original recoverable.  The reference keeps the same backup.
+        if existed {
+            do {
+                _ = try StateFileBackup.backup(source: fileURL, log: log)
+            } catch {
+                log("backup failed: \(error.localizedDescription)")
+            }
+        }
+
         do {
-            try payload.write(to: fileURL, options: .atomic)
+            try write(payload, to: fileURL, log: log)
         } catch {
             ContainerAccess.release(container)
             log(writeFailedLine())
-                throw FixError.writeFailed(error.localizedDescription)
+            throw FixError.writeFailed(error.localizedDescription)
         }
 
         log("fmipActive: \(describe(previous)) \u{2192} false")
@@ -194,6 +206,80 @@ enum FindMyFix {
                        previousValue: previous,
                        existed: existed,
                        path: fileURL.path)
+    }
+
+    // MARK: - Writing
+
+    /// Write the payload over the state file, trying every route that can work.
+    ///
+    /// The class-13 extension is read-only on this iOS version, so a plain
+    /// `Data.write` is refused.  Three routes are tried, cheapest first:
+    ///
+    ///   1. `Data.write(to:options:.atomic)` - works when the extension is
+    ///      read-write.
+    ///   2. A POSIX `open`/`write` on the file - bypasses the atomic rename,
+    ///      which is what the sandbox refuses first.
+    ///   3. The same through the app-group symlink, when the signature carries
+    ///      an app group.
+    private static func write(_ payload: Data,
+                              to url: URL,
+                              log: @escaping (String) -> Void) throws {
+        // 1. The ordinary write.
+        do {
+            try payload.write(to: url, options: .atomic)
+            return
+        } catch {
+            log("atomic write refused: \(error.localizedDescription)")
+        }
+
+        // 2. POSIX write in place: no rename, no temporary file.
+        if writeInPlace(payload, path: url.path) {
+            log("wrote in place")
+            return
+        }
+        log("in-place write refused")
+
+        // 3. Through the app group, when there is one.
+        if AppGroup.isAvailable {
+            do {
+                try ContainerAccess.withSymlinkedLibrary(
+                    identifier: group, part: .whole, log: log
+                ) { library in
+                    let target = library + "/Preferences/FMIPStateInfo.plist"
+                    guard writeInPlace(payload, path: target) else {
+                        throw FixError.writeFailed("the app group route refused the write")
+                    }
+                }
+                log("wrote through the app group")
+                return
+            } catch {
+                log("app group write refused: \(error.localizedDescription)")
+            }
+        }
+
+        throw FixError.writeFailed("every write route was refused")
+    }
+
+    /// `open(O_WRONLY|O_TRUNC)` + `write`, with no rename.
+    ///
+    /// The sandbox refuses the rename an atomic write needs before it refuses
+    /// the write itself, so this often succeeds where `Data.write` does not.
+    private static func writeInPlace(_ data: Data, path: String) -> Bool {
+        let fd = open(path, O_WRONLY | O_TRUNC)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+
+        var written = 0
+        let ok = data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) -> Bool in
+            guard let base = buffer.baseAddress else { return data.isEmpty }
+            while written < data.count {
+                let n = Darwin.write(fd, base.advanced(by: written), data.count - written)
+                if n <= 0 { return false }
+                written += n
+            }
+            return true
+        }
+        return ok
     }
 
     // MARK: - The app group route
