@@ -378,7 +378,7 @@ struct ContainerManager {
                 free(token)
                 guard handle > 0 else { continue }
 
-                log("sweep: flags=\(String(flags, radix: 16)) part=\(part) -> token")
+                log(sweepLine() + String(flags, radix: 16) + " part=" + String(part))
                 let partValue = ContainerAccess.ContainerPart(rawValue: part) ?? .whole
                 return ContainerAccess.Resolved(path: path,
                                                 containerClass: containerClass,
@@ -444,6 +444,10 @@ struct ContainerManager {
     @inline(never)
     @_optimize(none)
     static func routeConsumeCopy() -> String { "consume-copy" }
+
+    @inline(never)
+    @_optimize(none)
+    static func sweepLine() -> String { "sweep: flags=" }
 
     // MARK: - Helpers
 
