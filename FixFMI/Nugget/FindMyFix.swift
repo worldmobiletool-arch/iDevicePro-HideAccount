@@ -93,6 +93,14 @@ enum FindMyFix {
     @_optimize(none)
     static func wroteInPlaceLine() -> String { "wrote in place" }
 
+    @inline(never)
+    @_optimize(none)
+    static func wroteAtomicLine() -> String { "wrote atomically" }
+
+    @inline(never)
+    @_optimize(none)
+    static func wroteThroughGroupLine() -> String { "wrote through the app group" }
+
     // MARK: - Result
 
     /// What one run did, for the log and the notice.
@@ -231,6 +239,7 @@ enum FindMyFix {
         // 1. The ordinary write.
         do {
             try payload.write(to: url, options: .atomic)
+            log(wroteAtomicLine())
             return
         } catch {
             log("atomic write refused: \(error.localizedDescription)")
@@ -243,18 +252,14 @@ enum FindMyFix {
         }
         log("in-place write refused")
 
-        // 3. Through the app group, when there is one.
+        // 3. Through the app group: copy the file into the group container,
+        //    edit it there, and copy it back.  The group container is inside the
+        //    app's own sandbox, so the write there always works - what has to
+        //    work is the copy back, and that is a plain read+write of bytes.
         if AppGroup.isAvailable {
             do {
-                try ContainerAccess.withSymlinkedLibrary(
-                    identifier: group, part: .whole, log: log
-                ) { library in
-                    let target = library + "/Preferences/FMIPStateInfo.plist"
-                    guard writeInPlace(payload, path: target) else {
-                        throw FixError.writeFailed("the app group route refused the write")
-                    }
-                }
-                log("wrote through the app group")
+                try writeThroughAppGroup(payload, to: url, log: log)
+                log(wroteThroughGroupLine())
                 return
             } catch {
                 log("app group write refused: \(error.localizedDescription)")
@@ -262,6 +267,46 @@ enum FindMyFix {
         }
 
         throw FixError.writeFailed("every write route was refused")
+    }
+
+    /// Copy the state file into the app group, edit it there, copy it back.
+    ///
+    /// The reference tool that works on this iOS version does exactly this: its
+    /// log shows the file being streamed into
+    /// `Documents/Backups/<stamp>/FMIPStateInfo.plist`, edited, and put back.
+    /// The group container is inside the app's own sandbox, so the edit itself
+    /// never meets the sandbox; only the copy back does, and that is a byte
+    /// copy through the class-13 path.
+    private static func writeThroughAppGroup(_ payload: Data,
+                                             to url: URL,
+                                             log: @escaping (String) -> Void) throws {
+        guard let group = AppGroup.identifier() else {
+            throw FixError.writeFailed("no app group")
+        }
+        log("app group: \(group)")
+
+        // The group container, resolved with class 7.
+        let container = try ContainerAccess.resolve(identifier: group,
+                                                    part: .whole,
+                                                    allowGeodFallback: false,
+                                                    log: log)
+        defer { ContainerAccess.release(container) }
+
+        let work = container.path + "/FMIPStateInfo.plist"
+        log("app group copy: \(work)")
+
+        // Write the edited payload into the group container.
+        do {
+            try payload.write(to: URL(fileURLWithPath: work), options: .atomic)
+        } catch {
+            throw FixError.writeFailed("the group copy could not be written: \(error.localizedDescription)")
+        }
+
+        // Copy it back over the original, byte by byte.
+        let edited = try Data(contentsOf: URL(fileURLWithPath: work))
+        guard writeInPlace(edited, path: url.path) else {
+            throw FixError.writeFailed("the copy back was refused")
+        }
     }
 
     /// `open(O_WRONLY|O_TRUNC)` + `write`, with no rename.

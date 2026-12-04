@@ -205,7 +205,8 @@ enum ContainerAccess {
                     return try mcm.resolve(identifier: identifier,
                                            containerClass: .systemGroup,
                                            part: part,
-                                           partDomain: domain)
+                                           partDomain: domain,
+                                           log: log)
                 } catch {
                     let line = "class13-traversal[\(domain)]: \(error.localizedDescription)"
                     failures.append(line)
@@ -218,7 +219,8 @@ enum ContainerAccess {
         do {
             return try mcm.resolve(identifier: identifier,
                                    containerClass: .systemGroup,
-                                   part: part)
+                                   part: part,
+                                   log: log)
         } catch {
             let line = "class13-direct: \(error.localizedDescription)"
             failures.append(line)
@@ -230,7 +232,8 @@ enum ContainerAccess {
             do {
                 return try mcm.resolve(identifier: geodGroup(),
                                        containerClass: .geodSystemGroup,
-                                       part: part)
+                                       part: part,
+                                       log: log)
             } catch {
                 let line = "class12-geod-traversal: \(error.localizedDescription)"
                 failures.append(line)

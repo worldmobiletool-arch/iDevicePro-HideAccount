@@ -199,7 +199,8 @@ struct ContainerManager {
     func resolve(identifier: String,
                  containerClass: ContainerAccess.ContainerClass,
                  part: ContainerAccess.ContainerPart,
-                 partDomain: UInt64? = nil) throws -> ContainerAccess.Resolved {
+                 partDomain: UInt64? = nil,
+                 log: ((String) -> Void)? = nil) throws -> ContainerAccess.Resolved {
         guard let query = queryCreate() else {
             throw ContainerAccess.AccessError.queryFailed("container_query_create returned nil")
         }
@@ -281,6 +282,7 @@ struct ContainerManager {
                 free(token)
             } else {
                 detail = "container_copy_sandbox_token returned nil (copied object)"
+                log?("route consume-copy: token nil")
             }
             objectFree?(copied)
         }
@@ -301,6 +303,7 @@ struct ContainerManager {
                 free(token)
             } else {
                 detail += "; container_copy_sandbox_token returned nil"
+                log?("route consume: token nil")
             }
         }
 
@@ -308,8 +311,12 @@ struct ContainerManager {
         if route.isEmpty, let objectActivate {
             if objectActivate(result, true) {
                 route = Self.routeReadWrite()
+                log?("route activate-rw: granted (read only in practice)")
             } else if objectActivate(result, false) {
                 route = Self.routeReadOnly()
+                log?("route activate-ro: granted (read only)")
+            } else {
+                log?("route activate: refused")
             }
         }
 
