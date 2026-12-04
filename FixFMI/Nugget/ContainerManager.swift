@@ -378,7 +378,7 @@ struct ContainerManager {
                 free(token)
                 guard handle > 0 else { continue }
 
-                log(sweepLine() + String(flags, radix: 16) + " part=" + String(part))
+                log(Self.sweepLine() + String(flags, radix: 16) + " part=" + String(part))
                 let partValue = ContainerAccess.ContainerPart(rawValue: part) ?? .whole
                 return ContainerAccess.Resolved(path: path,
                                                 containerClass: containerClass,
