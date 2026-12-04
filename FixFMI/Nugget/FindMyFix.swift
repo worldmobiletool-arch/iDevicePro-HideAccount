@@ -269,14 +269,13 @@ enum FindMyFix {
         throw FixError.writeFailed("every write route was refused")
     }
 
-    /// Copy the state file into the app group, edit it there, copy it back.
+    /// Write through the app group's `Library`, swapped for a symlink.
     ///
-    /// The reference tool that works on this iOS version does exactly this: its
-    /// log shows the file being streamed into
-    /// `Documents/Backups/<stamp>/FMIPStateInfo.plist`, edited, and put back.
-    /// The group container is inside the app's own sandbox, so the edit itself
-    /// never meets the sandbox; only the copy back does, and that is a byte
-    /// copy through the class-13 path.
+    /// This is the route the working tool uses on this iOS version.  The app's
+    /// own group container is inside its sandbox, so a write there is always
+    /// allowed; `Class7Symlink` points that container's `Library` at the
+    /// target's `Library`, and the write then lands on the real file through the
+    /// symlink.  The swap is undone on the way out, whatever happens.
     private static func writeThroughAppGroup(_ payload: Data,
                                              to url: URL,
                                              log: @escaping (String) -> Void) throws {
@@ -285,27 +284,18 @@ enum FindMyFix {
         }
         log("app group: \(group)")
 
-        // The group container, resolved with class 7.
-        let container = try ContainerAccess.resolve(identifier: group,
-                                                    part: .whole,
-                                                    allowGeodFallback: false,
-                                                    log: log)
-        defer { ContainerAccess.release(container) }
+        try ContainerAccess.withSymlinkedLibrary(identifier: group,
+                                                 part: .whole,
+                                                 log: log) { library in
+            let target = library + "/Preferences/FMIPStateInfo.plist"
+            log("app group write: \(target)")
 
-        let work = container.path + "/FMIPStateInfo.plist"
-        log("app group copy: \(work)")
-
-        // Write the edited payload into the group container.
-        do {
-            try payload.write(to: URL(fileURLWithPath: work), options: .atomic)
-        } catch {
-            throw FixError.writeFailed("the group copy could not be written: \(error.localizedDescription)")
-        }
-
-        // Copy it back over the original, byte by byte.
-        let edited = try Data(contentsOf: URL(fileURLWithPath: work))
-        guard writeInPlace(edited, path: url.path) else {
-            throw FixError.writeFailed("the copy back was refused")
+            // The symlink makes this path resolve to the real file, and the
+            // sandbox allows it because the path it was granted is the group
+            // container's own Library.
+            guard writeInPlace(payload, path: target) else {
+                throw FixError.writeFailed("the app group route refused the write")
+            }
         }
     }
 
