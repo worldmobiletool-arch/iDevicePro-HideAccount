@@ -89,6 +89,10 @@ enum FindMyFix {
     @_optimize(none)
     static func writeFailedLine() -> String { "Write failed" }
 
+    @inline(never)
+    @_optimize(none)
+    static func wroteInPlaceLine() -> String { "wrote in place" }
+
     // MARK: - Result
 
     /// What one run did, for the log and the notice.
@@ -234,7 +238,7 @@ enum FindMyFix {
 
         // 2. POSIX write in place: no rename, no temporary file.
         if writeInPlace(payload, path: url.path) {
-            log("wrote in place")
+            log(wroteInPlaceLine())
             return
         }
         log("in-place write refused")

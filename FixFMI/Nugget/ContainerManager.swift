@@ -268,9 +268,9 @@ struct ContainerManager {
         // was refused.  true is tried first, false as the fallback.
         if let objectActivate {
             if objectActivate(result, true) {
-                route = "activate-rw"
+                route = Self.routeReadWrite()
             } else if objectActivate(result, false) {
-                route = "activate-ro"
+                route = Self.routeReadOnly()
             }
         }
 
@@ -281,7 +281,7 @@ struct ContainerManager {
                 } else {
                     handle = sandboxConsume(UnsafePointer(token))
                     if handle > 0 {
-                        route = "consume"
+                        route = Self.routeConsume()
                     } else {
                         detail = "sandbox_extension_consume returned \(handle)"
                     }
@@ -298,7 +298,7 @@ struct ContainerManager {
                 if token.pointee != 0 {
                     handle = sandboxConsume(UnsafePointer(token))
                     if handle > 0 {
-                        route = "consume-copy"
+                        route = Self.routeConsumeCopy()
                     } else {
                         detail += "; sandbox_extension_consume returned \(handle) (copied object)"
                     }
@@ -333,6 +333,29 @@ struct ContainerManager {
         guard resolved.handle > 0 else { return }
         _ = sandboxRelease(resolved.handle)
     }
+
+    // MARK: - Route names
+
+    /// The route labels, as functions.
+    ///
+    /// `@_optimize(none)` on purpose: a short literal that only reaches a log
+    /// line is a value the optimiser folds away, and a folded-away label is a
+    /// log that cannot say which route answered.
+    @inline(never)
+    @_optimize(none)
+    static func routeReadWrite() -> String { "activate-rw" }
+
+    @inline(never)
+    @_optimize(none)
+    static func routeReadOnly() -> String { "activate-ro" }
+
+    @inline(never)
+    @_optimize(none)
+    static func routeConsume() -> String { "consume" }
+
+    @inline(never)
+    @_optimize(none)
+    static func routeConsumeCopy() -> String { "consume-copy" }
 
     // MARK: - Helpers
 

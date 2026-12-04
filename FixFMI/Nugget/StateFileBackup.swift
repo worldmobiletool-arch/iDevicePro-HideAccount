@@ -45,6 +45,10 @@ enum StateFileBackup {
     @_optimize(none)
     static func stampFormat() -> String { "yyyyMMdd-HHmmss-SSS" }
 
+    @inline(never)
+    @_optimize(none)
+    static func backupLine() -> String { "backup: " }
+
     // MARK: - Result
 
     /// Where the backup landed.
@@ -66,7 +70,7 @@ enum StateFileBackup {
         let folder = try makeBackupFolder()
         let target = folder.appendingPathComponent(source.lastPathComponent)
         try data.write(to: target, options: .atomic)
-        log("backup: \(target.path)")
+        log(backupLine() + target.path)
         return Backup(url: target, bytes: data.count)
     }
 
