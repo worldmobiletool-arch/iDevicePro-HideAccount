@@ -273,8 +273,10 @@ enum WorseQuery {
         let xpcString = try symbol("xpc_string_create", as: XPCString.self)
 
         // `sandbox_extension_consume` lives in libsystem_sandbox, not in the
-        // container manager, so it is resolved from the process itself.
-        guard let consumePtr = dlsym(RTLD_DEFAULT, "sandbox_extension_consume") else {
+        // container manager.  `RTLD_DEFAULT` is a C macro that Swift does not
+        // import, so the library is opened by name instead.
+        guard let sandbox = dlopen("/usr/lib/system/libsystem_sandbox.dylib", RTLD_NOW),
+              let consumePtr = dlsym(sandbox, "sandbox_extension_consume") else {
             throw QueryError.queryFailed("sandbox_extension_consume is unavailable")
         }
         let consume = unsafeBitCast(consumePtr, to: Consume.self)
@@ -313,7 +315,8 @@ enum WorseQuery {
     private static func release(_ handle: Int64) {
         guard handle > 0 else { return }
         typealias Release = @convention(c) (Int64) -> Int32
-        guard let pointer = dlsym(RTLD_DEFAULT, "sandbox_extension_release") else { return }
+        guard let sandbox = dlopen("/usr/lib/system/libsystem_sandbox.dylib", RTLD_NOW),
+              let pointer = dlsym(sandbox, "sandbox_extension_release") else { return }
         let release = unsafeBitCast(pointer, to: Release.self)
         _ = release(handle)
     }
