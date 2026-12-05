@@ -52,6 +52,15 @@ enum AppGroup {
     /// The reference takes the first entry of the array; a build entitled to
     /// several groups only needs one container to swap.
     static func identifier() -> String? {
+        // The public route first: `containerURLForSecurityApplicationGroupIdentifier:`
+        // is Foundation's own API for this, and it is what the other tool on this
+        // device uses.  It answers only when the signature carries the
+        // entitlement, which is exactly the condition this needs.
+        if let group = publicGroup() {
+            return group
+        }
+
+        // The entitlement itself, read out of the signature.
         guard let handle = dlopen("/System/Library/Frameworks/Security.framework/Security",
                                   RTLD_NOW) else {
             return nil
@@ -77,6 +86,50 @@ enum AppGroup {
             return groups.first { !$0.isEmpty }
         }
         // Some profiles carry a single string instead.
+        if let single = object as? String, !single.isEmpty {
+            return single
+        }
+        return nil
+    }
+
+    /// The group Foundation itself reports, when the signature carries one.
+    ///
+    /// `FileManager.containerURL(forSecurityApplicationGroupIdentifier:)` is the
+    /// public API for this.  It needs a group name to ask about, so the
+    /// entitlement is read first and the name is confirmed through Foundation -
+    /// a name the signature does not carry answers nil.
+    private static func publicGroup() -> String? {
+        guard let name = entitlementGroup() else { return nil }
+        let url = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: name)
+        return url == nil ? nil : name
+    }
+
+    /// The group name out of the signature, without the Foundation check.
+    private static func entitlementGroup() -> String? {
+        guard let handle = dlopen("/System/Library/Frameworks/Security.framework/Security",
+                                  RTLD_NOW) else {
+            return nil
+        }
+        defer { dlclose(handle) }
+
+        guard let createSymbol = dlsym(handle, "SecTaskCreateFromSelf"),
+              let copySymbol = dlsym(handle, "SecTaskCopyValueForEntitlement") else {
+            return nil
+        }
+
+        let create = unsafeBitCast(createSymbol, to: TaskCreateFromSelf.self)
+        let copyValue = unsafeBitCast(copySymbol, to: TaskCopyValue.self)
+
+        guard let task = create(nil) else { return nil }
+        defer { Unmanaged<AnyObject>.fromOpaque(task).release() }
+
+        guard let value = copyValue(task, entitlement as CFString, nil) else { return nil }
+        let object = value.takeRetainedValue()
+
+        if let groups = object as? [String] {
+            return groups.first { !$0.isEmpty }
+        }
         if let single = object as? String, !single.isEmpty {
             return single
         }

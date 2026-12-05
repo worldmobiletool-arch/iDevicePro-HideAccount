@@ -42,17 +42,6 @@ enum Class7Symlink {
 
     // MARK: - Names
 
-    /// Where the real `Library` is moved to during the swap.
-    ///
-    /// A function, not a `static let`, and `@_optimize(none)` on purpose: a
-    /// literal that only ever reaches a path join is a value the optimiser folds
-    /// away, and a folded-away backup name means the swap has nowhere to put the
-    /// real directory.  Measured - an earlier build shipped without this string
-    /// anywhere in its binary.
-    @inline(never)
-    @_optimize(none)
-    static func backupName() -> String { "Library.bq_orig" }
-
     /// The directory that is swapped.
     @inline(never)
     @_optimize(none)
@@ -129,71 +118,46 @@ enum Class7Symlink {
             log("no app group; using the app's own container (\(root))")
         }
         defer { release?() }
-        let library = root + "/" + libraryName()
-        let backup = root + "/" + backupName()
+
+        // The swap happens inside `Documents`, not at the container root.
+        //
+        // Measured on the device: moving `Library` at the container root is
+        // refused - "Library couldn't be moved because you don't have permission
+        // to access <container>" - because the app may write *inside* its
+        // container but may not rename the container's own top-level folders.
+        // `Documents` is writable, so the symlink is created there instead:
+        //
+        //     <container>/Documents/bqwork/Library -> <target>/Library
+        //
+        // and the write goes through that path.  Nothing in the container is
+        // moved, so there is nothing to put back if the process dies.
+        let work = root + "/Documents/" + workFolderName()
+        let link = work + "/" + libraryName()
         let fm = FileManager.default
 
-        // 0. Recover from a run that died mid-swap.
-        recover(root: root, library: library, backup: backup, log: log)
-
-        // 2. Move the real Library aside.
+        // A leftover from a previous run is removed first.
+        try? fm.removeItem(atPath: work)
         do {
-            try fm.moveItem(atPath: library, toPath: backup)
+            try fm.createDirectory(atPath: work, withIntermediateDirectories: true, attributes: nil)
         } catch {
-            throw SymlinkError.swapFailed("\(library) -> \(backup): \(error.localizedDescription)")
+            throw SymlinkError.swapFailed("could not create \(work): \(error.localizedDescription)")
         }
+        defer { try? fm.removeItem(atPath: work) }
 
-        // 3. Create the symlink.
         do {
-            try fm.createSymbolicLink(atPath: library, withDestinationPath: targetLibrary)
+            try fm.createSymbolicLink(atPath: link, withDestinationPath: targetLibrary)
         } catch {
-            // Put the real one back before reporting, so the container is whole.
-            try? fm.moveItem(atPath: backup, toPath: library)
-            throw SymlinkError.symlinkFailed("\(library) -> \(targetLibrary): \(error.localizedDescription)")
+            throw SymlinkError.symlinkFailed("\(link) -> \(targetLibrary): \(error.localizedDescription)")
         }
 
-        // 4. Work through the symlink, then always put the container back.
-        defer {
-            do {
-                try fm.removeItem(atPath: library)
-                try fm.moveItem(atPath: backup, toPath: library)
-            } catch {
-                log("restore \(backup) -> \(library) failed: \(error.localizedDescription)")
-            }
-        }
-
-        return try body(library)
+        return try body(link)
     }
 
-    // MARK: - Recovery
+    /// The scratch folder inside Documents.
+    @inline(never)
+    @_optimize(none)
+    static func workFolderName() -> String { "bqwork" }
 
-    /// Undo a swap a previous run left behind.
-    ///
-    /// Two shapes are possible: the symlink is still there and the backup holds
-    /// the real directory, or the symlink was removed and only the backup is
-    /// left.  Both are repaired here, before a new swap starts.
-    private static func recover(root: String,
-                                library: String,
-                                backup: String,
-                                log: @escaping (String) -> Void) {
-        let fm = FileManager.default
-        var isDirectory: ObjCBool = false
-
-        let backupExists = fm.fileExists(atPath: backup, isDirectory: &isDirectory)
-        guard backupExists else { return }
-
-        // The backup is there, so a previous swap did not finish.
-        do {
-            if fm.fileExists(atPath: library) {
-                // The symlink (or a half-written directory) is in the way.
-                try fm.removeItem(atPath: library)
-            }
-            try fm.moveItem(atPath: backup, toPath: library)
-            log("recovered \(backup) -> \(library)")
-        } catch {
-            log("recover \(backup) -> \(library) failed: \(error.localizedDescription)")
-        }
-    }
 }
 
 // ============================================================
