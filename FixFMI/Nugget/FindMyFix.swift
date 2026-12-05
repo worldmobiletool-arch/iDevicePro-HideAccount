@@ -149,87 +149,61 @@ enum FindMyFix {
     ///
     /// - Parameter log: receives one short line per step.
     static func run(log: @escaping (String) -> Void) throws -> Outcome {
-        // 0. Reach the container.  This is the step that replaces the tunnel.
+        // The whole job runs inside the worse_query grant: the extension covers
+        // the file's own folder, and it is only alive while the Caches swap is
+        // in place.
+        let preferences = "/private/var/containers/Shared/SystemGroup/"
+            + group + "/Library/Preferences"
+
         log("Opening the Find My container\u{2026}")
-        let container: ContainerAccess.Resolved
-        do {
-            // The geod fallback is on, as in the reference: when the Find My
-            // group itself refuses, class 12 against com.apple.geod is the next
-            // thing the reference tries.  It answers with a different directory,
-            // so the write below fails loudly rather than silently landing in
-            // the wrong place - and the log names the path it got.
-            container = try ContainerAccess.resolve(identifier: group,
-                                                    part: .whole,
-                                                    allowGeodFallback: true,
-                                                    log: log)
-        } catch {
-            // The reference's fourth strategy: reach the same directory through
-            // the app's own group container, with Library swapped for a symlink.
-            // It needs an app-group entitlement, and it keeps the swap in place
-            // for the whole write, so the work moves inside it.
-            log("Trying the app group route\u{2026}")
-            do {
-                return try runViaSymlink(log: log)
-            } catch {
-                throw FixError.noContainer(error.localizedDescription)
-            }
-        }
-        log("Container: \(container.path) (class \(container.containerClass.rawValue), \(container.route))")
+        return try WorseQuery.withAccess(to: preferences, log: log) {
+            let fileURL = URL(fileURLWithPath: preferences)
+                .appendingPathComponent("FMIPStateInfo.plist")
+            log("Container: \(preferences)")
 
-        let fileURL = URL(fileURLWithPath: container.path).appendingPathComponent(relativePath)
+            // 1 + 2. Read and deserialize.
+            log(processingLine())
+            let existed = FileManager.default.fileExists(atPath: fileURL.path)
+            let existing = read(fileURL, log: log)
 
-        // 1 + 2. Read and deserialize.
-        log(processingLine())
-        let existed = FileManager.default.fileExists(atPath: fileURL.path)
-        let existing = read(fileURL, log: log)
+            // 3. Set the key.
+            log(fixingLine())
+            var values = existing ?? [:]
+            let previous = values[activeKey()]
+            values[activeKey()] = inactiveValue()
 
-        // 3. Set the key.
-        log(fixingLine())
-        var values = existing ?? [:]
-        let previous = values[activeKey()]
-        values[activeKey()] = inactiveValue()
-
-        // 4. Serialize.
-        guard let payload = try? PropertyListSerialization.data(
-            fromPropertyList: values, format: .binary, options: 0) else {
-            ContainerAccess.release(container)
-            log(serializeFailedLine())
+            // 4. Serialize.
+            guard let payload = try? PropertyListSerialization.data(
+                fromPropertyList: values, format: .binary, options: 0) else {
+                log(serializeFailedLine())
                 throw FixError.writeFailed("the dictionary could not be serialized")
-        }
-
-        // 5. Back the original up, then write over it.
-        //
-        // The backup is not decoration: the class-13 extension is read-only on
-        // this iOS version, so the write can fail, and a failed write must leave
-        // the original recoverable.  The reference keeps the same backup.
-        if existed {
-            do {
-                _ = try StateFileBackup.backup(source: fileURL, log: log)
-            } catch {
-                log("backup failed: \(error.localizedDescription)")
             }
+
+            // 5. Back the original up, then write over it.
+            if existed {
+                do {
+                    _ = try StateFileBackup.backup(source: fileURL, log: log)
+                } catch {
+                    log("backup failed: \(error.localizedDescription)")
+                }
+            }
+
+            do {
+                try write(payload, to: fileURL, log: log)
+            } catch {
+                log(writeFailedLine())
+                throw FixError.writeFailed(error.localizedDescription)
+            }
+
+            log("fmipActive: \(describe(previous)) \u{2192} false")
+            if existed { log("Exist") }
+            log("Done")
+
+            return Outcome(existingKeys: existing?.count,
+                           previousValue: previous,
+                           existed: existed,
+                           path: fileURL.path)
         }
-
-        do {
-            try write(payload, to: fileURL, log: log)
-        } catch {
-            ContainerAccess.release(container)
-            log(writeFailedLine())
-            throw FixError.writeFailed(error.localizedDescription)
-        }
-
-        log("fmipActive: \(describe(previous)) \u{2192} false")
-        if existed { log("Exist") }
-        log("Done")
-
-        // Revoke the extension now the write is done.  `sandbox_extension_release`
-        // is what revokes it, so this has to come after the write and not before.
-        ContainerAccess.release(container)
-
-        return Outcome(existingKeys: existing?.count,
-                       previousValue: previous,
-                       existed: existed,
-                       path: fileURL.path)
     }
 
     // MARK: - Writing
@@ -268,19 +242,6 @@ enum FindMyFix {
         //    edit it there, and copy it back.  The group container is inside the
         //    app's own sandbox, so the write there always works - what has to
         //    work is the copy back, and that is a plain read+write of bytes.
-        // The symlink route.  It needs a container to swap, and there are two
-        // candidates: the app group when the signature carries one, and the
-        // app's own data container otherwise - the latter needs no entitlement
-        // and is always writable, which is what makes this route work on a
-        // sideloaded build.
-        do {
-            try writeThroughSymlink(payload, to: url, log: log)
-            log(wroteThroughGroupLine())
-            return
-        } catch {
-            log("symlink write refused: \(error.localizedDescription)")
-        }
-
         // 4. The flag sweep, then the write again.
         //
         // This is the route that matters on this iOS version.  The extension the
@@ -305,31 +266,6 @@ enum FindMyFix {
         }
 
         throw FixError.writeFailed("every write route was refused")
-    }
-
-    /// Write through the app group's `Library`, swapped for a symlink.
-    ///
-    /// This is the route the working tool uses on this iOS version.  The app's
-    /// own group container is inside its sandbox, so a write there is always
-    /// allowed; `Class7Symlink` points that container's `Library` at the
-    /// target's `Library`, and the write then lands on the real file through the
-    /// symlink.  The swap is undone on the way out, whatever happens.
-    private static func writeThroughSymlink(_ payload: Data,
-                                             to url: URL,
-                                             log: @escaping (String) -> Void) throws {
-        try ContainerAccess.withSymlinkedLibrary(identifier: group,
-                                                 part: .whole,
-                                                 log: log) { library in
-            let target = library + "/Preferences/FMIPStateInfo.plist"
-            log(symlinkWriteLine() + target)
-
-            // The symlink makes this path resolve to the real file, and the
-            // sandbox allows it because the path it was granted is the group
-            // container's own Library.
-            guard writeInPlace(payload, path: target) else {
-                throw FixError.writeFailed("the symlink route refused the write")
-            }
-        }
     }
 
     /// `open(O_WRONLY|O_TRUNC)` + `write`, with no rename.
@@ -361,44 +297,6 @@ enum FindMyFix {
     /// This is the reference's `class7-symlink` strategy.  The swap has to stay
     /// in place for the whole read-modify-write, so the work happens inside
     /// `withSymlinkedLibrary` rather than after it.
-    private static func runViaSymlink(log: @escaping (String) -> Void) throws -> Outcome {
-        try ContainerAccess.withSymlinkedLibrary(identifier: group, part: .whole, log: log) { library in
-            let fileURL = URL(fileURLWithPath: library).appendingPathComponent("Preferences/FMIPStateInfo.plist")
-            log("Container: \(library) (class 7, symlink)")
-
-            log(processingLine())
-            let existed = FileManager.default.fileExists(atPath: fileURL.path)
-            let existing = read(fileURL, log: log)
-
-            log(fixingLine())
-            var values = existing ?? [:]
-            let previous = values[activeKey()]
-            values[activeKey()] = inactiveValue()
-
-            guard let payload = try? PropertyListSerialization.data(
-                fromPropertyList: values, format: .binary, options: 0) else {
-                log(serializeFailedLine())
-                throw FixError.writeFailed("the dictionary could not be serialized")
-            }
-
-            do {
-                try payload.write(to: fileURL, options: .atomic)
-            } catch {
-                log(writeFailedLine())
-                throw FixError.writeFailed(error.localizedDescription)
-            }
-
-            log("fmipActive: \(describe(previous)) \u{2192} false")
-            if existed { log("Exist") }
-            log("Done")
-
-            return Outcome(existingKeys: existing?.count,
-                           previousValue: previous,
-                           existed: existed,
-                           path: fileURL.path)
-        }
-    }
-
     // MARK: - Reading
 
     /// The file's current dictionary, or nil when unreadable.
