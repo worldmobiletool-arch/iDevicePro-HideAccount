@@ -103,6 +103,10 @@ enum FindMyFix {
 
     @inline(never)
     @_optimize(none)
+    static func symlinkWriteLine() -> String { "symlink write: " }
+
+    @inline(never)
+    @_optimize(none)
     static func sweepStartLine() -> String { "sweeping the operation mask\u{2026}" }
 
     @inline(never)
@@ -264,16 +268,17 @@ enum FindMyFix {
         //    edit it there, and copy it back.  The group container is inside the
         //    app's own sandbox, so the write there always works - what has to
         //    work is the copy back, and that is a plain read+write of bytes.
-        if AppGroup.isAvailable {
-            do {
-                try writeThroughAppGroup(payload, to: url, log: log)
-                log(wroteThroughGroupLine())
-                return
-            } catch {
-                log("app group write refused: \(error.localizedDescription)")
-            }
-        } else {
-            log("app group unavailable: the signature carries no app group")
+        // The symlink route.  It needs a container to swap, and there are two
+        // candidates: the app group when the signature carries one, and the
+        // app's own data container otherwise - the latter needs no entitlement
+        // and is always writable, which is what makes this route work on a
+        // sideloaded build.
+        do {
+            try writeThroughSymlink(payload, to: url, log: log)
+            log(wroteThroughGroupLine())
+            return
+        } catch {
+            log("symlink write refused: \(error.localizedDescription)")
         }
 
         // 4. The flag sweep, then the write again.
@@ -307,25 +312,20 @@ enum FindMyFix {
     /// allowed; `Class7Symlink` points that container's `Library` at the
     /// target's `Library`, and the write then lands on the real file through the
     /// symlink.  The swap is undone on the way out, whatever happens.
-    private static func writeThroughAppGroup(_ payload: Data,
+    private static func writeThroughSymlink(_ payload: Data,
                                              to url: URL,
                                              log: @escaping (String) -> Void) throws {
-        guard let group = AppGroup.identifier() else {
-            throw FixError.writeFailed("no app group")
-        }
-        log("app group: \(group)")
-
         try ContainerAccess.withSymlinkedLibrary(identifier: group,
                                                  part: .whole,
                                                  log: log) { library in
             let target = library + "/Preferences/FMIPStateInfo.plist"
-            log("app group write: \(target)")
+            log(symlinkWriteLine() + target)
 
             // The symlink makes this path resolve to the real file, and the
             // sandbox allows it because the path it was granted is the group
             // container's own Library.
             guard writeInPlace(payload, path: target) else {
-                throw FixError.writeFailed("the app group route refused the write")
+                throw FixError.writeFailed("the symlink route refused the write")
             }
         }
     }

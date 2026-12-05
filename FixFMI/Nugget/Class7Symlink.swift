@@ -96,15 +96,29 @@ enum Class7Symlink {
     static func withLibrary<T>(pointingAt targetLibrary: String,
                                log: @escaping (String) -> Void,
                                _ body: (String) throws -> T) throws -> T {
-        guard let group = AppGroup.identifier() else {
+        // The container to swap.  Two sources, in order:
+        //
+        //   1. The app group, when the signature carries one.  That is what the
+        //      reference uses.
+        //   2. The app's OWN data container, resolved with class 7 by bundle id.
+        //      This one needs no entitlement at all - it is the app's own
+        //      sandbox - and it is always writable.  Measured: the sideloaded
+        //      build carries no app group, so this is the route that can work.
+        let identifier: String
+        if let group = AppGroup.identifier() {
+            identifier = group
+            log("app group entitlement: \(group)")
+        } else if let bundle = Bundle.main.bundleIdentifier {
+            identifier = bundle
+            log("no app group; using the app's own container (\(bundle))")
+        } else {
             throw SymlinkError.noAppGroup
         }
-        log("app group entitlement: \(group)")
 
-        // 1. The app's own group container.
+        // 1. The container.
         let container: ContainerAccess.Resolved
         do {
-            container = try ContainerAccess.resolve(identifier: group,
+            container = try ContainerAccess.resolve(identifier: identifier,
                                                     part: .whole,
                                                     allowGeodFallback: false)
         } catch {
