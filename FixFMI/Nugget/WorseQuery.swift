@@ -135,15 +135,17 @@ enum WorseQuery {
         // Both flag sets, standard first.
         var lastError = ""
         for flags in [standardFlags, alternativeFlags] {
+            let extensionHandle: Int64
             do {
-                let handle = try queryToken(group: group, flags: flags, log: log)
-                log("granted with flags=\(String(flags, radix: 16))")
-                defer { release(handle) }
-                return try body()
+                extensionHandle = try queryToken(group: group, flags: flags, log: log)
             } catch {
                 lastError = error.localizedDescription
                 log("flags=\(String(flags, radix: 16)) refused: \(lastError)")
+                continue
             }
+            log("granted with flags=\(String(flags, radix: 16))")
+            defer { release(extensionHandle) }
+            return try body()
         }
         throw QueryError.tokenFailed(lastError)
     }
@@ -240,11 +242,11 @@ enum WorseQuery {
     private static func queryToken(group: String,
                                    flags: UInt64,
                                    log: @escaping (String) -> Void) throws -> Int64 {
-        guard let handle = dlopen("/usr/lib/system/libsystem_containermanager.dylib",
-                                  RTLD_NOW) else {
+        guard let library = dlopen("/usr/lib/system/libsystem_containermanager.dylib",
+                                   RTLD_NOW) else {
             throw QueryError.queryFailed("the container manager could not be loaded")
         }
-        defer { dlclose(handle) }
+        defer { dlclose(library) }
 
         typealias Create = @convention(c) () -> UnsafeMutableRawPointer?
         typealias SetU64 = @convention(c) (UnsafeMutableRawPointer?, UInt64) -> Void
@@ -256,7 +258,7 @@ enum WorseQuery {
         typealias XPCString = @convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
 
         func symbol<T>(_ name: String, as type: T.Type) throws -> T {
-            guard let pointer = dlsym(handle, name) else {
+            guard let pointer = dlsym(library, name) else {
                 throw QueryError.queryFailed("the container manager has no \(name)")
             }
             return unsafeBitCast(pointer, to: T.self)
@@ -301,14 +303,14 @@ enum WorseQuery {
             throw QueryError.tokenFailed("container_copy_sandbox_token returned nil")
         }
         let isEmpty = token.pointee == 0
-        let handle = isEmpty ? -1 : consume(UnsafePointer(token))
+        let extensionHandle = isEmpty ? -1 : consume(UnsafePointer(token))
         free(token)
 
-        guard handle > 0 else {
+        guard extensionHandle > 0 else {
             throw QueryError.tokenFailed(isEmpty ? "the token was empty"
-                                                 : "sandbox_extension_consume returned \(handle)")
+                                                 : "sandbox_extension_consume returned \(extensionHandle)")
         }
-        return handle
+        return extensionHandle
     }
 
     /// Release an extension.
