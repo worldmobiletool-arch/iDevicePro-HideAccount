@@ -100,7 +100,7 @@ enum Class7Symlink {
         // has no such problem - it is the path the process is already running
         // in.
         let root: String
-        var release: (() -> Void)?
+        var releaseContainer: (() -> Void)?
 
         // What the sideloader actually signed with, read from the profile in the
         // bundle.  This is the only reliable source: the running signature's
@@ -115,7 +115,7 @@ enum Class7Symlink {
                                                             part: .whole,
                                                             allowGeodFallback: false)
                 root = container.path
-                release = { ContainerAccess.release(container) }
+                releaseContainer = { ContainerAccess.release(container) }
             } catch {
                 throw SymlinkError.noContainer(error.localizedDescription)
             }
@@ -123,7 +123,7 @@ enum Class7Symlink {
             root = NSHomeDirectory()
             log("no app group; using the app's own container (\(root))")
         }
-        defer { release?() }
+        defer { releaseContainer?() }
 
         // The swap happens inside `Documents`, not at the container root.
         //
