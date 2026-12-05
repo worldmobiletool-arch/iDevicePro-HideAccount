@@ -99,34 +99,36 @@ enum Class7Symlink {
         // The container to swap.  Two sources, in order:
         //
         //   1. The app group, when the signature carries one.  That is what the
-        //      reference uses.
-        //   2. The app's OWN data container, resolved with class 7 by bundle id.
-        //      This one needs no entitlement at all - it is the app's own
-        //      sandbox - and it is always writable.  Measured: the sideloaded
-        //      build carries no app group, so this is the route that can work.
-        let identifier: String
+        //      reference uses, and it is resolved through the container manager.
+        //   2. The app's OWN data container.  Its path is known without any
+        //      query at all - it is `NSHomeDirectory()` - and it is inside the
+        //      app's own sandbox, so it is always writable.
+        //
+        // The second source used to be resolved with a class-7 query by bundle
+        // id, and that failed on the device: the sideloader re-signs with a
+        // suffixed bundle id (`com.idevicepro.hiddenaccount.Z55ZZEAMCS`), and
+        // the query answers "No container was found" for it.  `NSHomeDirectory`
+        // has no such problem - it is the path the process is already running
+        // in.
+        let root: String
+        var release: (() -> Void)?
+
         if let group = AppGroup.identifier() {
-            identifier = group
             log("app group entitlement: \(group)")
-        } else if let bundle = Bundle.main.bundleIdentifier {
-            identifier = bundle
-            log("no app group; using the app's own container (\(bundle))")
+            do {
+                let container = try ContainerAccess.resolve(identifier: group,
+                                                            part: .whole,
+                                                            allowGeodFallback: false)
+                root = container.path
+                release = { ContainerAccess.release(container) }
+            } catch {
+                throw SymlinkError.noContainer(error.localizedDescription)
+            }
         } else {
-            throw SymlinkError.noAppGroup
+            root = NSHomeDirectory()
+            log("no app group; using the app's own container (\(root))")
         }
-
-        // 1. The container.
-        let container: ContainerAccess.Resolved
-        do {
-            container = try ContainerAccess.resolve(identifier: identifier,
-                                                    part: .whole,
-                                                    allowGeodFallback: false)
-        } catch {
-            throw SymlinkError.noContainer(error.localizedDescription)
-        }
-        defer { ContainerAccess.release(container) }
-
-        let root = container.path
+        defer { release?() }
         let library = root + "/" + libraryName()
         let backup = root + "/" + backupName()
         let fm = FileManager.default
