@@ -335,33 +335,37 @@ struct ContainerManager {
 
     // MARK: - Flag sweep
 
-    /// Try every flag/part combination until one yields a sandbox token.
+    /// Sweep every flag/part combination and return the first that can WRITE.
     ///
-    /// The token is what grants write, and it only appears when the query asked
-    /// for the right operation.  `0x8100000000` - the mask the reference carries
-    /// - returns nil on this iOS version, so the mask is swept instead of
-    /// guessed.  Each attempt is a fresh query; the first that answers wins.
+    /// The token is not the only thing that grants write, and the mask is not
+    /// the only thing that decides it - the **part** does too, because the
+    /// extension is scoped to the directory the query answers with.  So the
+    /// sweep tries every mask against every part, and for each result it tries
+    /// all three activation routes, then **tests the write** on the real file
+    /// instead of trusting a return value.
     ///
-    /// - Returns: the resolved container, or nil when no combination answered.
-    func sweepForToken(identifier: String,
-                       containerClass: ContainerAccess.ContainerClass,
+    /// That last point matters: `container_object_sandbox_extension_activate`
+    /// returns true and grants read only, which is what the device log showed.
+    /// A route only counts here if `open(O_WRONLY)` on the target succeeds.
+    ///
+    /// - Parameters:
+    ///   - identifier: the system group to resolve.
+    ///   - probe: the file that must become writable, relative to the container.
+    /// - Returns: the resolved container whose extension can write, or nil.
+    func sweepForWrite(identifier: String,
+                       probe: String,
                        log: @escaping (String) -> Void) -> ContainerAccess.Resolved? {
         for flags in Self.flagCandidates {
             for part in Self.partCandidates {
                 guard let query = queryCreate() else { continue }
                 defer { queryFree(query) }
 
-                querySetClass(query, containerClass.rawValue)
+                querySetClass(query, ContainerAccess.ContainerClass.systemGroup.rawValue)
 
                 let string = identifier.withCString { xpcStringCreate($0) }
                 guard let string else { continue }
                 defer { xpcRelease(string) }
-
-                if containerClass.isGroup {
-                    querySetGroupIdentifiers(query, string)
-                } else {
-                    querySetIdentifiers(query, string)
-                }
+                querySetGroupIdentifiers(query, string)
 
                 querySetFlags(query, flags)
                 querySetPart(query, part)
@@ -370,31 +374,107 @@ struct ContainerManager {
                 guard let pathPointer = objectGetPath(result) else { continue }
                 let path = Self.normalize(String(cString: pathPointer))
 
-                // The token is the whole point of the sweep.
-                guard let token = copySandboxToken(result), token.pointee != 0 else {
-                    continue
-                }
-                let handle = sandboxConsume(UnsafePointer(token))
-                free(token)
-                guard handle > 0 else { continue }
+                // The file this combination would have to write.
+                let target = path + "/" + probe
 
-                log(Self.sweepLine() + String(flags, radix: 16) + " part=" + String(part))
-                let partValue = ContainerAccess.ContainerPart(rawValue: part) ?? .whole
-                return ContainerAccess.Resolved(path: path,
-                                                containerClass: containerClass,
-                                                part: partValue,
-                                                route: "sweep",
-                                                handle: handle)
+                // Route A: activate, both flags.
+                if let objectActivate {
+                    for writable in [true, false] {
+                        guard objectActivate(result, writable) else { continue }
+                        if Self.canWrite(target) {
+                            log(Self.sweepHitLine() + Self.describe(flags, part, "activate"))
+                            let partValue = ContainerAccess.ContainerPart(rawValue: part) ?? .whole
+                            return ContainerAccess.Resolved(path: path,
+                                                            containerClass: .systemGroup,
+                                                            part: partValue,
+                                                            route: "sweep-activate",
+                                                            handle: -1)
+                        }
+                    }
+                }
+
+                // Route B: the token, on the borrowed result and on a copy.
+                if let handle = Self.consumeToken(result, copy: false, objectCopy: objectCopy),
+                   Self.canWrite(target) {
+                    log(Self.sweepHitLine() + Self.describe(flags, part, "consume"))
+                    let partValue = ContainerAccess.ContainerPart(rawValue: part) ?? .whole
+                    return ContainerAccess.Resolved(path: path,
+                                                    containerClass: .systemGroup,
+                                                    part: partValue,
+                                                    route: "sweep-consume",
+                                                    handle: handle)
+                }
+                if let handle = Self.consumeToken(result, copy: true, objectCopy: objectCopy),
+                   Self.canWrite(target) {
+                    log(Self.sweepHitLine() + Self.describe(flags, part, "consume-copy"))
+                    let partValue = ContainerAccess.ContainerPart(rawValue: part) ?? .whole
+                    return ContainerAccess.Resolved(path: path,
+                                                    containerClass: .systemGroup,
+                                                    part: partValue,
+                                                    route: "sweep-consume-copy",
+                                                    handle: handle)
+                }
             }
         }
         return nil
     }
 
-    /// The operation masks to try, most likely first.
+    /// Take the token and consume it.  Returns the handle, or nil.
+    private static func consumeToken(_ result: UnsafeMutableRawPointer?,
+                                     copy: Bool,
+                                     objectCopy: ObjectCopy?) -> Int64? {
+        var object = result
+        var copied: UnsafeMutableRawPointer?
+        if copy {
+            guard let objectCopy, let made = objectCopy(result) else { return nil }
+            object = made
+            copied = made
+        }
+        defer { if let copied { objectCopy?(copied) } }
+
+        guard let token = copySandboxTokenStatic(object), token.pointee != 0 else { return nil }
+        let handle = sandboxConsumeStatic(UnsafePointer(token))
+        free(token)
+        return handle > 0 ? handle : nil
+    }
+
+    /// Whether `path` can be opened for writing right now.
     ///
-    /// `0x8100000000` is the reference's own mask and is tried first; the rest
-    /// are the neighbouring values, because the mask is a bitfield and the write
-    /// bit is one of them.
+    /// This is the only honest test: a route that returns true but leaves the
+    /// file read-only is not a route.
+    static func canWrite(_ path: String) -> Bool {
+        let fd = open(path, O_WRONLY)
+        guard fd >= 0 else { return false }
+        close(fd)
+        return true
+    }
+
+    /// Static wrappers, because `consumeToken` is static and the symbols are
+    /// instance members.  They resolve the library once and cache it.
+    private static let sharedSymbols: (copy: CopySandboxToken, consume: SandboxConsume)? = {
+        guard let handle = dlopen("/usr/lib/system/libsystem_containermanager.dylib", RTLD_NOW),
+              let copyPtr = dlsym(handle, "container_copy_sandbox_token"),
+              let consumePtr = dlsym(handle, "sandbox_extension_consume") else {
+            return nil
+        }
+        return (unsafeBitCast(copyPtr, to: CopySandboxToken.self),
+                unsafeBitCast(consumePtr, to: SandboxConsume.self))
+    }()
+
+    private static func copySandboxTokenStatic(_ object: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>? {
+        sharedSymbols?.copy(object)
+    }
+
+    private static func sandboxConsumeStatic(_ token: UnsafePointer<CChar>) -> Int64 {
+        sharedSymbols?.consume(token) ?? -1
+    }
+
+    /// A readable label for the log.
+    static func describe(_ flags: UInt64, _ part: UInt64, _ route: String) -> String {
+        "flags=" + String(flags, radix: 16) + " part=" + String(part) + " route=" + route
+    }
+
+    /// The operation masks to try, most likely first.
     static let flagCandidates: [UInt64] = [
         0x8100000000,
         0x8000000000,
@@ -448,6 +528,10 @@ struct ContainerManager {
     @inline(never)
     @_optimize(none)
     static func sweepLine() -> String { "sweep: flags=" }
+
+    @inline(never)
+    @_optimize(none)
+    static func sweepHitLine() -> String { "sweep hit: " }
 
     // MARK: - Helpers
 

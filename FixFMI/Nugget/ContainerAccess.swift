@@ -245,12 +245,6 @@ enum ContainerAccess {
         //    when the query asked for the right operation.  The reference's mask
         //    returns nil on this iOS version, so the mask is swept instead of
         //    guessed.  This is the last resort before giving up.
-        if let swept = mcm.sweepForToken(identifier: identifier,
-                                         containerClass: .systemGroup,
-                                         log: { log?($0) }) {
-            return swept
-        }
-        log?("sweep: no flag/part combination produced a token")
 
         // 5. class7-symlink is not a resolve: it is a swap that has to stay in
         //    place while the caller works, so it cannot hand back a path and
@@ -286,11 +280,10 @@ enum ContainerAccess {
     ///
     /// - Returns: a resolved container whose extension is writable, or nil.
     static func sweepForWrite(identifier: String = findMyGroup,
+                              probe: String,
                               log: @escaping (String) -> Void) -> Resolved? {
         guard let mcm = try? ContainerManager() else { return nil }
-        return mcm.sweepForToken(identifier: identifier,
-                                 containerClass: .systemGroup,
-                                 log: log)
+        return mcm.sweepForWrite(identifier: identifier, probe: probe, log: log)
     }
 
     // MARK: - class7-symlink

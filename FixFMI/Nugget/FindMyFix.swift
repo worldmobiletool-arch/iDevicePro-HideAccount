@@ -289,7 +289,9 @@ enum FindMyFix {
         // and the reference's own mask returns nil here.  The sweep tries every
         // mask and part, and the first that yields a token is used to write.
         log(sweepStartLine())
-        if let writable = ContainerAccess.sweepForWrite(identifier: group, log: log) {
+        if let writable = ContainerAccess.sweepForWrite(identifier: group,
+                                                        probe: relativePath,
+                                                        log: log) {
             defer { ContainerAccess.release(writable) }
             log(sweepFoundLine() + writable.path)
 
