@@ -154,7 +154,9 @@ enum AppGroup {
               let end = raw.range(of: Data("</plist>".utf8)) else {
             return []
         }
-        let slice = raw[start.lowerBound..<end.upperBound]
+        // `raw[a..<b]` is a Data slice, and PropertyListSerialization wants a
+        // Data, so it is copied into one.
+        let slice = Data(raw[start.lowerBound..<end.upperBound])
         guard let plist = try? PropertyListSerialization.propertyList(
             from: slice, options: [], format: nil) as? [String: Any],
               let entitlements = plist["Entitlements"] as? [String: Any] else {
