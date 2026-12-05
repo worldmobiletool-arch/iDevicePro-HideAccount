@@ -273,6 +273,26 @@ enum ContainerAccess {
     /// carries.  `0` is the whole container, which is what the state file needs.
     private static let traversalDomains: [UInt64] = [0]
 
+    // MARK: - The flag sweep
+
+    /// Sweep every operation mask and part until one yields a sandbox token.
+    ///
+    /// This is the route that grants **write**.  The extension the ordinary
+    /// query returns is read only on this iOS version - measured: the file is
+    /// read and the write is refused - and the token that grants write only
+    /// appears for the right operation mask.  The reference's own mask
+    /// (`0x8100000000`) returns nil here, so the mask is swept instead of
+    /// guessed.
+    ///
+    /// - Returns: a resolved container whose extension is writable, or nil.
+    static func sweepForWrite(identifier: String = findMyGroup,
+                              log: @escaping (String) -> Void) -> Resolved? {
+        guard let mcm = try? ContainerManager() else { return nil }
+        return mcm.sweepForToken(identifier: identifier,
+                                 containerClass: .systemGroup,
+                                 log: log)
+    }
+
     // MARK: - class7-symlink
 
     /// Run `body` with the target's `Library` reachable through the app's own

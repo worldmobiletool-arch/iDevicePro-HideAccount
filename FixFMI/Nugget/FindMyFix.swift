@@ -101,6 +101,14 @@ enum FindMyFix {
     @_optimize(none)
     static func wroteThroughGroupLine() -> String { "wrote through the app group" }
 
+    @inline(never)
+    @_optimize(none)
+    static func sweepStartLine() -> String { "sweeping the operation mask\u{2026}" }
+
+    @inline(never)
+    @_optimize(none)
+    static func sweepFoundLine() -> String { "sweep found a writable container: " }
+
     // MARK: - Result
 
     /// What one run did, for the log and the notice.
@@ -264,6 +272,29 @@ enum FindMyFix {
             } catch {
                 log("app group write refused: \(error.localizedDescription)")
             }
+        } else {
+            log("app group unavailable: the signature carries no app group")
+        }
+
+        // 4. The flag sweep, then the write again.
+        //
+        // This is the route that matters on this iOS version.  The extension the
+        // first query granted is read only, so the write above was refused - but
+        // the token that grants write only appears for the right operation mask,
+        // and the reference's own mask returns nil here.  The sweep tries every
+        // mask and part, and the first that yields a token is used to write.
+        log(sweepStartLine())
+        if let writable = ContainerAccess.sweepForWrite(identifier: group, log: log) {
+            defer { ContainerAccess.release(writable) }
+            log(sweepFoundLine() + writable.path)
+
+            let target = URL(fileURLWithPath: writable.path)
+                .appendingPathComponent(relativePath)
+            if writeInPlace(payload, path: target.path) {
+                log(wroteInPlaceLine())
+                return
+            }
+            log("in-place write refused after the sweep")
         }
 
         throw FixError.writeFailed("every write route was refused")
