@@ -156,63 +156,17 @@ enum WorseQuery {
     /// public answer and is used first; the container manager is the fallback,
     /// because a sideloaded build sometimes answers only one of the two.
     static func groupRoot(_ group: String, log: @escaping (String) -> Void) -> String? {
-        if let url = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: group) {
-            let path = normalize(url.path)
-            if isDirectory(path) { return path }
+        guard let url = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: group) else {
+            log("the app group has no container")
+            return nil
         }
-        if let managed = containerManagerPath(group: group) {
-            let path = normalize(managed)
-            if isDirectory(path) { return path }
+        let path = normalize(url.path)
+        guard isDirectory(path) else {
+            log("the app group container is not a directory: \(path)")
+            return nil
         }
-        return nil
-    }
-
-    /// The group container as the container manager knows it.
-    private static func containerManagerPath(group: String) -> String? {
-        guard let handle = dlopen("/usr/lib/system/libsystem_containermanager.dylib",
-                                  RTLD_NOW) else { return nil }
-        defer { dlclose(handle) }
-
-        typealias Create = @convention(c) () -> UnsafeMutableRawPointer?
-        typealias SetClass = @convention(c) (UnsafeMutableRawPointer?, UInt64) -> Void
-        typealias SetGroups = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void
-        typealias Iterate = @convention(c) (UnsafeMutableRawPointer?, @convention(block) (UnsafeMutableRawPointer?) -> Bool) -> Void
-        typealias Free = @convention(c) (UnsafeMutableRawPointer?) -> Void
-        typealias GetPath = @convention(c) (UnsafeMutableRawPointer?) -> UnsafePointer<CChar>?
-        typealias XPCString = @convention(c) (UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
-
-        guard let createPtr = dlsym(handle, "container_query_create"),
-              let setClassPtr = dlsym(handle, "container_query_set_class"),
-              let setGroupsPtr = dlsym(handle, "container_query_set_group_identifiers"),
-              let iteratePtr = dlsym(handle, "container_query_iterate_results_sync"),
-              let freePtr = dlsym(handle, "container_query_free"),
-              let getPathPtr = dlsym(handle, "container_object_get_path"),
-              let xpcPtr = dlsym(handle, "xpc_string_create") else { return nil }
-
-        let create = unsafeBitCast(createPtr, to: Create.self)
-        let setClass = unsafeBitCast(setClassPtr, to: SetClass.self)
-        let setGroups = unsafeBitCast(setGroupsPtr, to: SetGroups.self)
-        let iterate = unsafeBitCast(iteratePtr, to: Iterate.self)
-        let freeQuery = unsafeBitCast(freePtr, to: Free.self)
-        let getPath = unsafeBitCast(getPathPtr, to: GetPath.self)
-        let xpcString = unsafeBitCast(xpcPtr, to: XPCString.self)
-
-        guard let query = create() else { return nil }
-        defer { freeQuery(query) }
-
-        setClass(query, appGroupClass)
-        guard let ident = group.withCString({ xpcString($0) }) else { return nil }
-        setGroups(query, ident)
-
-        var found: String?
-        iterate(query, { object in
-            guard let object, let path = getPath(object) else { return true }
-            let text = String(cString: path)
-            if !text.isEmpty { found = text; return false }
-            return true
-        })
-        return found
+        return path
     }
 
     // MARK: - The Caches swap
@@ -320,8 +274,7 @@ enum WorseQuery {
 
         // `sandbox_extension_consume` lives in libsystem_sandbox, not in the
         // container manager, so it is resolved from the process itself.
-        guard let consumePtr = dlsym(UnsafeMutableRawPointer(bitPattern: -2),
-                                     "sandbox_extension_consume") else {
+        guard let consumePtr = dlsym(RTLD_DEFAULT, "sandbox_extension_consume") else {
             throw QueryError.queryFailed("sandbox_extension_consume is unavailable")
         }
         let consume = unsafeBitCast(consumePtr, to: Consume.self)
@@ -360,8 +313,7 @@ enum WorseQuery {
     private static func release(_ handle: Int64) {
         guard handle > 0 else { return }
         typealias Release = @convention(c) (Int64) -> Int32
-        guard let pointer = dlsym(UnsafeMutableRawPointer(bitPattern: -2),
-                                  "sandbox_extension_release") else { return }
+        guard let pointer = dlsym(RTLD_DEFAULT, "sandbox_extension_release") else { return }
         let release = unsafeBitCast(pointer, to: Release.self)
         _ = release(handle)
     }
