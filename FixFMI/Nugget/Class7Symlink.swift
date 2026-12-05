@@ -102,7 +102,13 @@ enum Class7Symlink {
         let root: String
         var release: (() -> Void)?
 
-        if let group = AppGroup.identifier() {
+        // What the sideloader actually signed with, read from the profile in the
+        // bundle.  This is the only reliable source: the running signature's
+        // entitlements are not always visible to the app itself.
+        let signed = AppGroup.signedGroups()
+        log("signed app groups: \(signed.isEmpty ? "none" : signed.joined(separator: ", "))")
+
+        if let group = signed.first ?? AppGroup.identifier() {
             log("app group entitlement: \(group)")
             do {
                 let container = try ContainerAccess.resolve(identifier: group,

@@ -136,6 +136,39 @@ enum AppGroup {
         return nil
     }
 
+    /// The groups the sideloader actually signed with.
+    ///
+    /// `SecTaskCopyValueForEntitlement` answers only for the *running* signature,
+    /// and a sideloaded build often carries a profile the app cannot see through
+    /// it.  The profile itself is in the bundle as `embedded.mobileprovision` -
+    /// a CMS blob with a plist inside - so it is read directly.  That is the only
+    /// way to know what the sideloader granted, and it is what decides whether
+    /// the app-group route can work at all.
+    static func signedGroups() -> [String] {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let raw = try? Data(contentsOf: url) else {
+            return []
+        }
+        // The plist sits between the XML header and the closing tag.
+        guard let start = raw.range(of: Data("<?xml".utf8)),
+              let end = raw.range(of: Data("</plist>".utf8)) else {
+            return []
+        }
+        let slice = raw[start.lowerBound..<end.upperBound]
+        guard let plist = try? PropertyListSerialization.propertyList(
+            from: slice, options: [], format: nil) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any] else {
+            return []
+        }
+        if let groups = entitlements[entitlement] as? [String] {
+            return groups
+        }
+        if let single = entitlements[entitlement] as? String {
+            return [single]
+        }
+        return []
+    }
+
     /// Whether this build can use the class-7 strategy at all.
     static var isAvailable: Bool { identifier() != nil }
 }
