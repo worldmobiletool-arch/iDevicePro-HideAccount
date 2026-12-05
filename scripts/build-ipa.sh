@@ -128,12 +128,28 @@ FIX_SCHEME="iDeviceProFixFMI"
 FIX_APP_NAME="iDeviceProFixFMI"
 FIX_DERIVED="$(pwd)/build/xderived-fixfmi"
 
+# The build output is captured so the compiler errors can be echoed at the very
+# end of the log.  GitHub truncates a long log from the middle, and the errors
+# are the one thing that has to survive.
+FIX_LOG="$RUNNER_TEMP/fixfmi-build.log"
+set +e
 xcodebuild -project iDeviceProHideAccount.xcodeproj \
   -scheme "$FIX_SCHEME" \
   -configuration "$CONFIG" \
   -destination 'generic/platform=iOS' \
   -derivedDataPath "$FIX_DERIVED" \
-  CODE_SIGNING_ALLOWED=NO build
+  CODE_SIGNING_ALLOWED=NO build > "$FIX_LOG" 2>&1
+FIX_STATUS=$?
+set -e
+if [ "$FIX_STATUS" -ne 0 ]; then
+  echo
+  echo "=== FixFMI compiler errors ==="
+  grep -E "error:" "$FIX_LOG" | sed 's|/Users/runner/work/iDevicePro-HideAccount/iDevicePro-HideAccount/||' | sort -u | head -40
+  echo "=== end of errors ==="
+  echo
+  tail -30 "$FIX_LOG"
+  exit 1
+fi
 
 FIX_APP="$FIX_DERIVED/Build/Products/${CONFIG}-iphoneos/${FIX_APP_NAME}.app"
 FIX_BINARY="$FIX_APP/${FIX_APP_NAME}"
