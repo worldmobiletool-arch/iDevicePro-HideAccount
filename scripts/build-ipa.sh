@@ -37,12 +37,25 @@ if (( CLEAN )); then
   rm -rf "$DERIVED"
 fi
 
+MAIN_LOG="$RUNNER_TEMP/main-build.log"
+set +e
 xcodebuild -project iDeviceProHideAccount.xcodeproj \
   -scheme iDeviceProHideAccount \
   -configuration "$CONFIG" \
   -destination 'generic/platform=iOS' \
   -derivedDataPath "$DERIVED" \
-  CODE_SIGNING_ALLOWED=NO build
+  CODE_SIGNING_ALLOWED=NO build > "$MAIN_LOG" 2>&1
+MAIN_STATUS=$?
+set -e
+if [ "$MAIN_STATUS" -ne 0 ]; then
+  echo
+  echo "=== main app compiler errors ==="
+  grep -E "error:" "$MAIN_LOG" | sed 's|/Users/runner/work/iDevicePro-HideAccount/iDevicePro-HideAccount/||' | sort -u | head -40
+  echo "=== end of errors ==="
+  echo
+  tail -20 "$MAIN_LOG"
+  exit 1
+fi
 
 APP_PATH="$DERIVED/Build/Products/${CONFIG}-iphoneos/iDeviceProHideAccount.app"
 BINARY="$APP_PATH/iDeviceProHideAccount"
