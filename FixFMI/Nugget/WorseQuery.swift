@@ -56,7 +56,7 @@ enum WorseQuery {
     static let standardFlags: UInt64 = 0x8000000000
 
     /// The alternative mask, for builds where the standard one is refused.
-    static let alternativeFlags: UInt64 = 0x800000000ULL
+    static let alternativeFlags: UInt64 = 0x800000000
 
     /// The part that means `Library/Caches`.
     static let cachesPart: UInt64 = 3
